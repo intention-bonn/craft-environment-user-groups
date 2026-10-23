@@ -1,0 +1,24 @@
+{
+  "name": "intention/craft-environment-user-groups",
+  "description": "Proof of concept: preserve native Craft user groups on each environment.",
+  "version": "0.1.0",
+  "type": "craft-plugin",
+  "require": {
+    "php": "^8.2",
+    "craftcms/cms": "~5.11.4"
+  },
+  "autoload": {
+    "psr-4": {
+      "intention\\environmentusergroups\\": "src/"
+    }
+  },
+  "extra": {
+    "handle": "environment-user-groups",
+    "name": "Environment User Groups",
+    "class": "intention\\environmentusergroups\\Plugin",
+    "developer": "intention"
+  },
+  "scripts": {
+    "test": "php tests/run.php"
+  }
+}

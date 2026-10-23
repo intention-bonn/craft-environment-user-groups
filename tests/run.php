@@ -1,0 +1,280 @@
+<?php
+
+// Craft 5.11's upstream console signatures emit PHP 8.4 deprecations. The
+// supported project runtime is PHP 8.2; keep other runtime errors enabled.
+error_reporting(E_ALL & ~E_DEPRECATED);
+
+// Uses installed Craft code, without booting this project's application,
+// loading .env, connecting to a database, or changing config/project.
+$vendor = getenv('CRAFT_TEST_VENDOR_PATH') ?: dirname(__DIR__, 3) . '/vendor';
+require $vendor . '/autoload.php';
+require $vendor . '/yiisoft/yii2/Yii.php';
+require $vendor . '/craftcms/cms/src/Craft.php';
+spl_autoload_register(function(string $class): void {
+    $prefix = 'intention\\environmentusergroups\\';
+    if (str_starts_with($class, $prefix)) {
+        require dirname(__DIR__) . '/src/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+    }
+});
+
+use craft\models\ReadOnlyProjectConfigData;
+use craft\services\ProjectConfig;
+use intention\environmentusergroups\services\EnvironmentProjectConfig;
+use intention\environmentusergroups\services\GroupConfigOverlay;
+use Symfony\Component\Yaml\Yaml;
+
+final class FixtureApplication extends yii\console\Application
+{
+    public bool $installed = true;
+    public string $fixturePath;
+
+    public function getIsInstalled(): bool
+    {
+        return $this->installed;
+    }
+
+    public function getPath(): object
+    {
+        return new class($this->fixturePath) {
+            public function __construct(private string $path) {}
+            public function getProjectConfigPath(bool $create = true): string { return $this->path; }
+            public function getProjectConfigFilePath(): string { return $this->path . '/project.yaml'; }
+        };
+    }
+
+    public function getProjectConfig(): ProjectConfig
+    {
+        return $this->get('projectConfig');
+    }
+
+    public function getConfig(): object
+    {
+        return new class {
+            public function getGeneral(): object
+            {
+                return (object)['allowAdminChanges' => false];
+            }
+        };
+    }
+}
+
+// Only the DB source and persistence are replaced. YAML loading, overlay,
+// config diffing, event dispatch and working-state updates use actual Craft.
+final class FixtureProjectConfig extends EnvironmentProjectConfig
+{
+    public array $environment = [];
+
+    public function init(): void
+    {
+        parent::init();
+        Craft::$app->set('projectConfig', $this);
+    }
+
+    protected function getInternalConfig(): ReadOnlyProjectConfigData
+    {
+        return new ReadOnlyProjectConfigData($this->environment, $this);
+    }
+
+    public function updateParsedConfigTimesAfterRequest(): void {}
+    public function flush(): void {}
+}
+
+function same(mixed $expected, mixed $actual, string $message): void
+{
+    if ($expected !== $actual) {
+        throw new RuntimeException($message . "\nExpected: " . var_export($expected, true)
+            . "\nActual: " . var_export($actual, true));
+    }
+}
+
+function withoutGroups(array $config): array
+{
+    unset($config['users']['groups']);
+    if (($config['users'] ?? null) === []) {
+        unset($config['users']);
+    }
+    return $config;
+}
+
+$directory = sys_get_temp_dir() . '/craft-environment-groups-' . bin2hex(random_bytes(8));
+mkdir($directory, 0700);
+$app = new FixtureApplication([
+    'id' => 'environment-groups-tests',
+    'basePath' => $directory,
+    'fixturePath' => $directory,
+    'components' => ['cache' => ['class' => yii\caching\ArrayCache::class]],
+]);
+
+$localGroup = ['name' => 'Production editors', 'handle' => 'editors', 'permissions' => ['accesscp']];
+$incoming = [
+    'dateModified' => 200,
+    'users' => [
+        'groups' => ['staging-only' => ['name' => 'Staging', 'permissions' => ['editusers']]],
+        'allowPublicRegistration' => false,
+        'fieldLayouts' => ['profile' => ['tabs' => ['new']]],
+        'defaultGroup' => null,
+        'require2fa' => ['admins'],
+    ],
+    'fields' => ['title' => ['name' => 'New title'], 'new' => ['name' => 'New field']],
+    'sections' => ['news' => ['name' => 'Updated news']],
+    'plugins' => ['formie' => ['enabled' => true, 'schemaVersion' => '3.0']],
+    'sites' => ['primary' => ['name' => 'Updated site']],
+    'system' => ['schemaVersion' => '5.11.0', 'edition' => 'pro'],
+    'meta' => ['__names__' => ['field-name' => 'Incoming name']],
+];
+$environment = [
+    'dateModified' => 100,
+    'users' => [
+        'groups' => ['production-only' => $localGroup],
+        'allowPublicRegistration' => true,
+        'fieldLayouts' => ['profile' => ['tabs' => ['old']]],
+        'defaultGroup' => null,
+        'require2fa' => false,
+    ],
+    'fields' => ['title' => ['name' => 'Old title'], 'removed' => ['name' => 'Deleted field']],
+    'sections' => ['news' => ['name' => 'Old news']],
+    'plugins' => ['formie' => ['enabled' => false, 'schemaVersion' => '2.0']],
+    'sites' => ['primary' => ['name' => 'Old site']],
+    'system' => ['schemaVersion' => '5.10.0', 'edition' => 'pro'],
+    'meta' => ['__names__' => ['field-name' => 'Previous name']],
+];
+
+$cases = [];
+$cases['production group and permissions survive; staging group is excluded'] = function() use ($incoming, $environment): void {
+    $effective = GroupConfigOverlay::merge($incoming, $environment);
+    same($environment['users']['groups'], $effective['users']['groups'], 'Local groups changed');
+    same(withoutGroups($incoming), withoutGroups($effective), 'Unrelated incoming config changed');
+};
+$cases['environment permissions win even for the same group UUID'] = function() use ($incoming, $environment): void {
+    $incoming['users']['groups'] = ['production-only' => ['name' => 'Different', 'permissions' => ['editusers']]];
+    same($environment['users']['groups'], GroupConfigOverlay::merge($incoming, $environment)['users']['groups'], 'Permissions overwritten');
+};
+$cases['intentional deletion is not resurrected, including zero groups'] = function() use ($incoming, $environment): void {
+    foreach ([[], null] as $groups) {
+        $environment['users']['groups'] = $groups;
+        same($groups, GroupConfigOverlay::merge($incoming, $environment)['users']['groups'], 'Deleted group restored');
+    }
+    unset($environment['users']['groups']);
+    $effective = GroupConfigOverlay::merge($incoming, $environment);
+    same(false, array_key_exists('groups', $effective['users']), 'Absent groups restored');
+    same(withoutGroups($incoming), withoutGroups($effective), 'Sibling settings changed');
+};
+$cases['missing incoming users subtree still preserves local groups'] = function() use ($incoming, $environment): void {
+    unset($incoming['users']);
+    $effective = GroupConfigOverlay::merge($incoming, $environment);
+    same($environment['users']['groups'], $effective['users']['groups'], 'Local groups lost');
+    same(withoutGroups($incoming), withoutGroups($effective), 'Other config changed');
+};
+$cases['repeated overlay is idempotent and inputs are not modified'] = function() use ($incoming, $environment): void {
+    $originalIncoming = $incoming;
+    $originalEnvironment = $environment;
+    $effective = GroupConfigOverlay::merge($incoming, $environment);
+    same($effective, GroupConfigOverlay::merge($effective, $environment), 'Repeated overlay differs');
+    same($originalIncoming, $incoming, 'Incoming input mutated');
+    same($originalEnvironment, $environment, 'Environment input mutated');
+};
+$cases['invalid config and dangling group references fail instead of changing other settings'] = function() use ($incoming, $environment): void {
+    foreach ([
+        ['users' => 'invalid'],
+        ['users' => ['groups' => 'invalid']],
+        ['users' => ['defaultGroup' => 'staging-only']],
+        ['users' => ['require2fa' => ['staging-only']]],
+    ] as $invalid) {
+        try {
+            GroupConfigOverlay::merge($invalid, $environment);
+        } catch (UnexpectedValueException) {
+            continue;
+        }
+        throw new RuntimeException('Unsafe config accepted');
+    }
+};
+$cases['valid default group and group-specific 2FA settings remain unchanged'] = function() use ($incoming, $environment): void {
+    $incoming['users']['defaultGroup'] = 'production-only';
+    $incoming['users']['require2fa'] = ['production-only', 'admins'];
+    $effective = GroupConfigOverlay::merge($incoming, $environment);
+    same(withoutGroups($incoming), withoutGroups($effective), 'User security settings changed');
+};
+$cases['unrecognized future config paths pass through unchanged'] = function() use ($incoming, $environment): void {
+    for ($i = 0; $i < 100; $i++) {
+        $incoming['futureSetting' . $i] = ['enabled' => (bool)($i % 2), 'values' => [$i, null, 'value']];
+        $incoming['users']['futureSetting' . $i] = ['nested' => [$i, false]];
+    }
+    same(withoutGroups($incoming), withoutGroups(GroupConfigOverlay::merge($incoming, $environment)), 'Unknown config changed');
+};
+$cases['real Craft YAML loader overlays groups without changing files or unlocking settings'] = function() use ($incoming, $environment, $directory): void {
+    $yaml = Yaml::dump($incoming, 12);
+    file_put_contents($directory . '/project.yaml', $yaml);
+    $service = new FixtureProjectConfig(['environment' => $environment, 'readOnly' => true, 'writeYamlAutomatically' => false]);
+    $effective = $service->get(null, true);
+    same(GroupConfigOverlay::merge($incoming, $environment), $effective, 'YAML overlay differs');
+    same($yaml, file_get_contents($directory . '/project.yaml'), 'YAML was rewritten');
+    same(true, $service->readOnly, 'Other settings unlocked');
+    try {
+        $service->set('fields.title.name', 'Unauthorized');
+    } catch (yii\base\NotSupportedException) {
+        return;
+    }
+    throw new RuntimeException('Read-only protection was bypassed');
+};
+$cases['real Craft apply engine processes other additions, edits and deletions; no group events'] = function() use ($incoming, $environment, $directory): void {
+    $service = new FixtureProjectConfig(['environment' => $environment, 'readOnly' => true, 'writeYamlAutomatically' => false]);
+    $groupEvents = [];
+    foreach ([ProjectConfig::EVENT_ADD_ITEM, ProjectConfig::EVENT_UPDATE_ITEM, ProjectConfig::EVENT_REMOVE_ITEM] as $event) {
+        $service->on($event, function($e) use (&$groupEvents): void {
+            if ($e->path === 'users.groups' || str_starts_with($e->path, 'users.groups.')) {
+                $groupEvents[] = $e->path;
+            }
+        });
+    }
+    $yamlBefore = file_get_contents($directory . '/project.yaml');
+    $service->applyConfigChanges($incoming);
+    $actual = $service->get();
+    same($environment['users']['groups'], $actual['users']['groups'], 'Craft changed groups');
+    // Craft may normalize empty containers; all fixture subtrees here are nonempty.
+    same(withoutGroups($incoming), withoutGroups($actual), 'Native apply did not apply unrelated changes exactly');
+    same([], $groupEvents, 'Group handlers were triggered');
+    same($yamlBefore, file_get_contents($directory . '/project.yaml'), 'Apply changed fixture YAML');
+    same(true, $service->readOnly, 'Apply unlocked project config');
+};
+$cases['new installation uses incoming seed groups'] = function() use ($app, $incoming, $directory): void {
+    $app->installed = false;
+    try {
+        file_put_contents($directory . '/project.yaml', Yaml::dump($incoming, 12));
+        $service = new FixtureProjectConfig(['writeYamlAutomatically' => false]);
+        same($incoming, $service->get(null, true), 'Initial install groups removed');
+    } finally {
+        $app->installed = true;
+    }
+};
+$cases['bootstrap example is opt-in and preserves native read-only configuration'] = function(): void {
+    $key = 'PRESERVE_ENVIRONMENT_USER_GROUPS';
+    $previous = $_SERVER[$key] ?? null;
+    try {
+        foreach (['false', 'true'] as $enabled) {
+            $_SERVER[$key] = $enabled;
+            $definition = require dirname(__DIR__) . '/examples/app-component.php';
+            $service = $definition['components']['projectConfig']();
+            same($enabled === 'true' ? EnvironmentProjectConfig::class : ProjectConfig::class, $service::class, 'Opt-in class incorrect');
+            same(true, $service->readOnly, 'Bootstrap unlocked config');
+        }
+        same(true, class_exists(intention\environmentusergroups\Plugin::class), 'Plugin class did not load');
+        same(true, class_exists(intention\environmentusergroups\console\controllers\ConfigController::class), 'Preview controller did not load');
+    } finally {
+        if ($previous === null) {
+            unset($_SERVER[$key]);
+        } else {
+            $_SERVER[$key] = $previous;
+        }
+    }
+};
+
+try {
+    foreach ($cases as $name => $test) {
+        $test();
+        echo "PASS $name\n";
+    }
+    echo count($cases) . " tests passed. No project database or config files were used.\n";
+} finally {
+    @unlink($directory . '/project.yaml');
+    @rmdir($directory);
+}

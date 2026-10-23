@@ -1,0 +1,18 @@
+image: docker:stable
+
+stages:
+  - deploy
+
+services:
+  - docker:dind
+
+before_script:
+  - apk add curl
+
+deploy:
+  stage: deploy
+  script:
+    - 'curl --header "Job-Token: $CI_JOB_TOKEN" --data tag=$CI_COMMIT_TAG "https://git.intention.de/api/v4/projects/$CI_PROJECT_ID/packages/composer"'
+  environment: production
+  only:
+    - tags
