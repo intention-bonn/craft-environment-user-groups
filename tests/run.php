@@ -26,6 +26,7 @@ use Symfony\Component\Yaml\Yaml;
 final class FixtureApplication extends yii\console\Application
 {
     public bool $installed = true;
+    public craft\enums\CmsEdition $edition = craft\enums\CmsEdition::Pro;
     public string $fixturePath;
 
     public function getIsInstalled(): bool
@@ -354,6 +355,71 @@ $cases['group templates compile with native Craft token parsers'] = function(): 
         $twig->compile($twig->parse($twig->tokenize($source)));
     }
 };
+
+$cases['rendered group forms contain visible submit controls, CSRF and correct POST actions'] = function() use ($app): void {
+    $layout = <<<'TWIG'
+{% if fullPageForm %}<form id="main-form" method="post">{{ csrfInput() }}{% endif %}
+{% block content %}{% endblock %}
+{% if fullPageForm %}</form>{% endif %}
+TWIG;
+    $loader = new Twig\Loader\ChainLoader([
+        new Twig\Loader\ArrayLoader([
+            '_layouts/cp' => $layout,
+            'settings/users/groups/_edit' => '<input name="name" value="{{ group.name }}">',
+        ]),
+        new Twig\Loader\FilesystemLoader(dirname(__DIR__) . '/src/templates'),
+    ]);
+    $twig = new Twig\Environment($loader, ['autoescape' => 'html']);
+    $twig->addTokenParser(new craft\web\twig\tokenparsers\RequireAdminTokenParser());
+    $twig->addTokenParser(new craft\web\twig\tokenparsers\RequireEditionTokenParser());
+    $twig->addTokenParser(new craft\web\twig\tokenparsers\RegisterResourceTokenParser('js', FixtureTemplateResources::class . '::js', ['allowTagPair' => true, 'allowPosition' => true, 'allowRuntimePosition' => true, 'allowOptions' => true]));
+    $twig->addFilter(new Twig\TwigFilter('t', static fn(string $value): string => $value));
+    $input = static fn(string $name, mixed $value): Twig\Markup => new Twig\Markup(
+        '<input type="hidden" name="' . htmlspecialchars($name, ENT_QUOTES) . '" value="' . htmlspecialchars((string)$value, ENT_QUOTES) . '">',
+        'UTF-8',
+    );
+    $twig->addFunction(new Twig\TwigFunction('csrfInput', static fn() => $input('CSRF_TOKEN', 'fixture')));
+    $twig->addFunction(new Twig\TwigFunction('actionInput', static fn($value) => $input('action', $value)));
+    $twig->addFunction(new Twig\TwigFunction('hiddenInput', $input));
+    $twig->addFunction(new Twig\TwigFunction('url', static fn($path) => '/admin/' . $path));
+    $previousController = $app->controller;
+    $app->controller = new class('fixture', $app) extends yii\console\Controller {
+        public function requireAdmin(bool $requireAdminChanges): void
+        {
+            same(false, $requireAdminChanges, 'Template requires globally enabled admin changes');
+        }
+    };
+    try {
+        foreach (['delete' => 'Delete', 'edit' => 'Save'] as $action => $label) {
+            $html = $twig->render('groups/' . $action . '.twig', [
+                'group' => (object)['id' => 2, 'name' => '<script>Test</script>', 'handle' => 'testGroup'],
+                'CraftPro' => craft\enums\CmsEdition::Pro->value,
+            ]);
+            $dom = new DOMDocument();
+            @$dom->loadHTML($html);
+            $xpath = new DOMXPath($dom);
+            same(1, $xpath->query('//form[@id="main-form" and @method="post"]')->length, 'POST form missing');
+            same(1, $xpath->query('//form//input[@name="CSRF_TOKEN"]')->length, 'CSRF input missing');
+            $endpoint = $action === 'edit' ? 'save' : 'delete';
+            same(1, $xpath->query('//form//input[@name="action" and @value="environment-user-groups/groups/' . $endpoint . '"]')->length, 'Incorrect form action');
+            $buttons = $xpath->query('//form//button[@type="submit"]');
+            same(1, $buttons->length, 'Submit button missing or duplicated');
+            same($label, trim($buttons->item(0)->textContent), 'Incorrect submit label');
+            same(1, $xpath->query('//form//a[normalize-space(.)="Cancel"]')->length, 'Cancel link missing');
+            same(0, $xpath->query('//script')->length, 'Group name was not escaped');
+            if ($action === 'delete') {
+                same(1, $xpath->query('//form//input[@name="groupId" and @value="2"]')->length, 'Delete group ID missing');
+            }
+        }
+    } finally {
+        $app->controller = $previousController;
+    }
+};
+
+final class FixtureTemplateResources
+{
+    public static function js(mixed ...$arguments): void {}
+}
 
 try {
     foreach ($cases as $name => $test) {

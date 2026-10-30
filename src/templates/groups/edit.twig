@@ -4,11 +4,16 @@
 {% set title = group.id ? group.name : 'New user group'|t('app') %}
 {% set selectedNavItem = 'environment-user-groups' %}
 {% set fullPageForm = true %}
+{% set actionButton = '' %}
 {% set crumbs = [{label: 'User Groups'|t('app'), url: url('environment-user-groups')}] %}
 
 {% block content %}
     {{ actionInput('environment-user-groups/groups/save') }}
     {% include 'settings/users/groups/_edit' with {group: group, readOnly: false} %}
+    <div class="buttons">
+        <button type="submit" class="btn submit">{{ 'Save'|t('app') }}</button>
+        <a class="btn" href="{{ url('environment-user-groups') }}">{{ 'Cancel'|t('app') }}</a>
+    </div>
 {% endblock %}
 
 {% js %}

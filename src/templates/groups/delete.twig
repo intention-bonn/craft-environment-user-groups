@@ -4,7 +4,7 @@
 {% set title = 'Delete'|t('app') ~ ': ' ~ group.name %}
 {% set selectedNavItem = 'environment-user-groups' %}
 {% set fullPageForm = true %}
-{% set submitButtonLabel = 'Delete'|t('app') %}
+{% set actionButton = '' %}
 {% set crumbs = [{label: 'User Groups'|t('app'), url: url('environment-user-groups')}] %}
 
 {% block content %}
@@ -12,7 +12,10 @@
     {{ hiddenInput('groupId', group.id) }}
     <p>{{ 'Are you sure you want to delete this group?'|t('app') }}</p>
     <p><strong>{{ group.name }}</strong> (<code>{{ group.handle }}</code>)</p>
-    <a class="btn" href="{{ url('environment-user-groups') }}">{{ 'Cancel'|t('app') }}</a>
+    <div class="buttons">
+        <button type="submit" class="btn submit">{{ 'Delete'|t('app') }}</button>
+        <a class="btn" href="{{ url('environment-user-groups') }}">{{ 'Cancel'|t('app') }}</a>
+    </div>
 {% endblock %}
 
 {% js %}

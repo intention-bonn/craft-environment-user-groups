@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.2
+
+- Render explicit Delete and Save submit buttons inside group forms, rather
+  than depending on the CP layout's default header action.
+- Add rendered-form checks for submit controls, POST actions and CSRF inputs.
+
 ## 0.2.1
 
 - Add an admin-only Control Panel section for native user groups on environments
