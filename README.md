@@ -3,7 +3,7 @@
 Related issue: KLM-140. Tested against the installed Craft CMS 5.11.4 source.
 
 Native user groups and their permissions belong to each existing environment.
-Deployment still owns all other Project Config paths. Version 0.3.1 provides a
+Deployment still owns all other Project Config paths. Version 0.3.2 provides a
 permission-controlled Control Panel section for native groups, including environments
 where `allowAdminChanges=false`. This does not unlock Craft's Settings screens.
 
@@ -69,8 +69,8 @@ access to the plugin. Craft admins retain access through normal native checks.
 Native `Settings → Users → User Groups` stays read-only when admin changes are
 disabled. Do not enable admin changes globally for this workflow.
 
-For an existing installation, release/publish version 0.3.1 from this
-repository and update the consuming project's Composer requirement to 0.3.1.
+For an existing installation, release/publish version 0.3.2 from this
+repository and update the consuming project's Composer requirement to 0.3.2.
 The existing `config/app.php` component and environment variable remain valid;
 no new schema migration or plugin reinstallation is required. Deploy the update,
 then use the new plugin screen rather than the native Settings screen.
@@ -95,10 +95,35 @@ separate native user-management permissions still govern assignments through
 the Users screens. Editing or deleting one's own role can remove one's access,
 just as with ordinary native permission changes.
 
+## Assignment rights for a new group's creator
+
+When a non-admin creates a group through this plugin and already has native
+**View users** and **Edit users**, the plugin automatically grants that creator
+the direct native permission `assignUserGroup:<new group UUID>`. They can then
+assign users through Craft's Users screens and see this permission in the group
+permission picker. Existing rights and memberships remain unchanged.
+
+The new grant belongs to the creator individually. The checkbox on the group's
+own permission form determines whether **all members** receive the same right;
+it is not checked automatically. The creator can check it after creation to
+delegate that assignment capability through the group if desired.
+
+Only one native permission link is added, using Craft's native permission
+records in a transaction. No inherited role permissions are copied into direct
+grants, no new group membership is assigned, and no user-editing rights are
+added. An admin creator already has access and needs no extra grant. If native
+View/Edit users permissions are missing, the group is saved and a notice
+explains the prerequisite rather than silently granting broader access.
+
+This applies to newly created groups, not edits of existing groups. Native
+groups do not record their creator, so existing groups are not backfilled.
+For those groups, an admin can grant the intended user the corresponding
+**Assign users to …** permission once from the user's Permissions tab.
+
 ## Try on a disposable copy
 
 1. Add a Composer path repository for `plugins/environment-user-groups` and
-   require `intention/craft-environment-user-groups:0.3.1` in the test project.
+   require `intention/craft-environment-user-groups:0.3.2` in the test project.
 2. Merge the `projectConfig` component definition from
    `examples/app-component.php` into that project's existing `config/app.php`.
    Keep any existing component customization; do not overwrite it wholesale.
@@ -137,7 +162,9 @@ installed Craft dependencies. The tests do not bootstrap the host application,
 load `.env`, connect to its database, or write to its `config/project` directory.
 They use temporary YAML fixtures, an in-memory internal config source, and the
 actual installed Craft YAML loader, diff engine and config event processing.
-Persistence and native service/database side effects are not integration-tested.
+Creator grants are tested with native Craft permission records in an isolated
+in-memory SQLite database, including rollback and the native save event.
+The full Craft/MySQL deployment and browser workflow still require staging tests.
 
 ## Remaining before client use
 

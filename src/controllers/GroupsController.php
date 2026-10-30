@@ -10,6 +10,7 @@ use craft\web\Controller;
 use intention\environmentusergroups\Plugin;
 use intention\environmentusergroups\services\EnvironmentProjectConfig;
 use intention\environmentusergroups\services\GroupPermissionPolicy;
+use intention\environmentusergroups\services\CreatorAssignment;
 use yii\web\BadRequestHttpException;
 use yii\web\ForbiddenHttpException;
 use yii\web\NotFoundHttpException;
@@ -58,6 +59,7 @@ class GroupsController extends Controller
 
         $groupId = $this->request->getBodyParam('groupId');
         $group = $groupId === null ? new UserGroup() : $this->findGroup($this->positiveId($groupId));
+        $isNewGroup = $group->id === null;
         foreach (['name', 'handle', 'description'] as $attribute) {
             $value = $this->request->getBodyParam($attribute, '');
             if (!is_string($value)) {
@@ -94,6 +96,9 @@ class GroupsController extends Controller
             if (!Craft::$app->getUserGroups()->saveGroup($group, false)) {
                 return false;
             }
+            // Register the newly created group's assignment handle before
+            // saving permissions, including the native new-group placeholder.
+            $permissionService->reset();
             $permissions = array_map(
                 static fn(string $permission): string => $permission === 'assignNewUserGroup'
                     ? "assignUserGroup:$group->uid" : $permission,
@@ -108,7 +113,14 @@ class GroupsController extends Controller
         }
 
         $permissionService->reset();
-        Craft::$app->getSession()->setNotice(Craft::t('app', 'Group saved.'));
+        $assignmentGranted = true;
+        if ($isNewGroup) {
+            $creator = Craft::$app->getUser()->getIdentity();
+            $assignmentGranted = (new CreatorAssignment($permissionService, Craft::$app->getDb()))->grant($creator, $group);
+        }
+        Craft::$app->getSession()->setNotice($assignmentGranted
+            ? Craft::t('app', 'Group saved.')
+            : 'Group saved. An admin must grant View users and Edit users before you can assign users to this group.');
         return $this->redirect(UrlHelper::cpUrl('environment-user-groups'));
     }
 

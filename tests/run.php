@@ -28,6 +28,11 @@ final class FixtureApplication extends yii\console\Application
     public bool $installed = true;
     public craft\enums\CmsEdition $edition = craft\enums\CmsEdition::Pro;
     public bool $grantedManagement = false;
+    public ?yii\db\Connection $assignmentDb = null;
+    public function getDb(): yii\db\Connection
+    {
+        return $this->assignmentDb ?? throw new RuntimeException("No fixture database configured.");
+    }
     public string $fixturePath;
 
     public function getIsInstalled(): bool
@@ -98,6 +103,34 @@ final class FixtureProjectConfig extends EnvironmentProjectConfig
 
     public function updateParsedConfigTimesAfterRequest(): void {}
     public function flush(): void {}
+}
+
+class FixtureCreatorUser extends craft\elements\User
+{
+    public array $testPermissions = [];
+    public function can(string $permission): bool
+    {
+        return in_array(strtolower($permission), array_map('strtolower', $this->testPermissions), true);
+    }
+}
+
+function assignmentFixture(): array
+{
+    $db = new yii\db\Connection(['dsn' => 'sqlite::memory:']);
+    Craft::$app->assignmentDb = $db;
+    $db->createCommand()->createTable(craft\db\Table::USERPERMISSIONS, ['id' => 'pk', 'name' => 'string NOT NULL'])->execute();
+    $db->createCommand()->createTable(craft\db\Table::USERPERMISSIONS_USERS, ['id' => 'pk', 'userId' => 'integer NOT NULL', 'permissionId' => 'integer NOT NULL'])->execute();
+    $db->createCommand()->batchInsert(craft\db\Table::USERPERMISSIONS, ['id', 'name'], [[1, 'accesssitewhensystemisoff'], [2, 'assignusergroup:another-group']])->execute();
+    $db->createCommand()->batchInsert(craft\db\Table::USERPERMISSIONS_USERS, ['userId', 'permissionId'], [[10, 1], [20, 2]])->execute();
+    // Avoid booting a real Craft element/application; only identity properties
+    // and can() are required by this unit. DB reads use actual SQLite fixtures.
+    $creator = (new ReflectionClass(FixtureCreatorUser::class))->newInstanceWithoutConstructor();
+    $creator->id = 10;
+    $creator->admin = false;
+    $creator->testPermissions = ['viewUsers', 'editUsers', 'administrateUsers', 'environmentUserGroups:manage'];
+    $group = new craft\models\UserGroup(['id' => 3, 'uid' => '3912130e-00d1-4d30-b7ab-495546c9e80b']);
+    $permissions = new craft\services\UserPermissions();
+    return [$db, $creator, $group, $permissions, new intention\environmentusergroups\services\CreatorAssignment($permissions, $db)];
 }
 
 function same(mixed $expected, mixed $actual, string $message): void
@@ -507,6 +540,62 @@ $cases['membership-inherited management role stays visible and editable without 
     same(true, $policy::canAssign('environmentUserGroups:manage', false, $hasPermission), 'Delegation from own role denied');
     same(false, $policy::canManageGroup(array_merge($ownRolePermissions, ['administrateusers']), false, $hasPermission), 'Higher role editable');
     same(false, $policy::canAssign('administrateusers', false, $hasPermission), 'Higher permission assignable');
+};
+
+$cases['creator receives assignment for exactly the new group without copying inherited permissions'] = function(): void {
+    [$db, $creator, $group, $permissions, $assignment] = assignmentFixture();
+    same(true, $assignment->grant($creator, $group), 'Creator grant failed');
+    $direct = (new yii\db\Query())->select(['p.name'])->from(['p' => craft\db\Table::USERPERMISSIONS])->innerJoin(['pu' => craft\db\Table::USERPERMISSIONS_USERS], '[[pu.permissionId]] = [[p.id]]')->where(['pu.userId' => 10])->orderBy('p.name')->column($db);
+    same(['accesssitewhensystemisoff', 'assignusergroup:' . $group->uid], $direct, 'Wrong direct rights granted or inherited rights copied');
+    same(1, (int)(new yii\db\Query())->from(craft\db\Table::USERPERMISSIONS_USERS)->where(['userId' => 20])->count('*', $db), 'Other user changed');
+    same(true, $assignment->grant($creator, $group), 'Repeated grant failed');
+    same(2, (int)(new yii\db\Query())->from(craft\db\Table::USERPERMISSIONS_USERS)->where(['userId' => 10])->count('*', $db), 'Repeated grant duplicated rights');
+};
+$cases['existing creator assignment is not saved a second time'] = function(): void {
+    [$db, $creator, $group, $permissions, $assignment] = assignmentFixture();
+    $db->createCommand()->insert(craft\db\Table::USERPERMISSIONS, ['id' => 3, 'name' => 'assignusergroup:' . $group->uid])->execute();
+    $db->createCommand()->insert(craft\db\Table::USERPERMISSIONS_USERS, ['userId' => 10, 'permissionId' => 3])->execute();
+    same(true, $assignment->grant($creator, $group), 'Existing grant rejected');
+    same(2, (int)(new yii\db\Query())->from(craft\db\Table::USERPERMISSIONS_USERS)->where(['userId' => 10])->count('*', $db), 'Existing grant duplicated');
+};
+$cases['creator grant does not implicitly add native user editing permissions'] = function(): void {
+    [$db, $creator, $group, $permissions, $assignment] = assignmentFixture();
+    foreach ([[], ['viewUsers'], ['editUsers']] as $rights) {
+        $creator->testPermissions = $rights;
+        same(false, $assignment->grant($creator, $group), 'Missing native prerequisite accepted');
+    }
+    same(1, (int)(new yii\db\Query())->from(craft\db\Table::USERPERMISSIONS_USERS)->where(['userId' => 10])->count('*', $db), 'Extra user permissions were granted');
+};
+$cases['admin creation requires no direct permission rewrite'] = function(): void {
+    [$db, $creator, $group, $permissions, $assignment] = assignmentFixture();
+    $creator->admin = true;
+    same(true, $assignment->grant($creator, $group), 'Admin creation failed');
+    same(1, (int)(new yii\db\Query())->from(craft\db\Table::USERPERMISSIONS_USERS)->where(['userId' => 10])->count('*', $db), 'Admin permissions rewritten');
+};
+$cases['failed native permission save rolls back the creator direct permissions'] = function(): void {
+    [$db, $creator, $group, $permissions, $assignment] = assignmentFixture();
+    $cancelInsert = static function($event): void { $event->isValid = false; };
+    yii\base\Event::on(craft\records\UserPermission_User::class, yii\db\BaseActiveRecord::EVENT_BEFORE_INSERT, $cancelInsert);
+    try {
+        $assignment->grant($creator, $group);
+    } catch (RuntimeException) {
+        same(1, (int)(new yii\db\Query())->from(craft\db\Table::USERPERMISSIONS_USERS)->where(['userId' => 10, 'permissionId' => 1])->count('*', $db), 'Existing direct permission lost');
+        return;
+    } finally {
+        yii\base\Event::off(craft\records\UserPermission_User::class, yii\db\BaseActiveRecord::EVENT_BEFORE_INSERT, $cancelInsert);
+    }
+    throw new RuntimeException('Failed permission save was ignored');
+};
+$cases['creator assignment sends the native permission-save event with direct rights only'] = function(): void {
+    [$db, $creator, $group, $permissions, $assignment] = assignmentFixture();
+    $events = [];
+    $permissions->on(craft\services\UserPermissions::EVENT_AFTER_SAVE_USER_PERMISSIONS, function($event) use (&$events): void {
+        $events[] = [$event->userId, $event->permissions];
+    });
+    $assignment->grant($creator, $group);
+    same([[10, ['accesssitewhensystemisoff', 'assignusergroup:' . $group->uid]]], $events, 'Native event payload missing or contains inherited rights');
+    $assignment->grant($creator, $group);
+    same(1, count($events), 'Unchanged assignment emitted an extra event');
 };
 
 try {

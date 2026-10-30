@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.2
+
+- Give a non-admin creator with native View users / Edit users permissions the
+  direct `assignUserGroup:<new UUID>` permission for a newly created group.
+- Preserve existing direct permissions without copying inherited role rights
+  into permanent individual grants. Other users and groups are unchanged.
+- Refresh Craft's permission registry after creating a group, before saving
+  group permissions or granting the creator's assignment access.
+- Keep native user-editing prerequisites; show a notice when they are missing.
+
 ## 0.3.1
 
 - Let delegated managers see/edit their own management role and other groups
