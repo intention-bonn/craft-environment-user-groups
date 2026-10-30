@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0
+## 0.2.1
 
 - Add an admin-only Control Panel section for native user groups on environments
   with `allowAdminChanges=false`.
