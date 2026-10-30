@@ -27,6 +27,7 @@ final class FixtureApplication extends yii\console\Application
 {
     public bool $installed = true;
     public craft\enums\CmsEdition $edition = craft\enums\CmsEdition::Pro;
+    public bool $grantedManagement = false;
     public string $fixturePath;
 
     public function getIsInstalled(): bool
@@ -63,6 +64,17 @@ final class FixtureApplication extends yii\console\Application
         return new class {
             public function acquire(string $name): bool { return true; }
             public function release(string $name): bool { return true; }
+        };
+    }
+
+    public function getUser(): object
+    {
+        return new class($this) {
+            public function __construct(private FixtureApplication $app) {}
+            public function checkPermission(string $permission): bool
+            {
+                return $this->app->grantedManagement && $permission === intention\environmentusergroups\Plugin::MANAGE_GROUPS;
+            }
         };
     }
 }
@@ -343,14 +355,14 @@ $cases['group event callbacks cannot write unrelated config while a group is bei
 };
 $cases['group templates compile with native Craft token parsers'] = function(): void {
     $twig = new Twig\Environment(new Twig\Loader\FilesystemLoader(dirname(__DIR__) . '/src/templates'));
-    $twig->addTokenParser(new craft\web\twig\tokenparsers\RequireAdminTokenParser());
+    $twig->addTokenParser(new craft\web\twig\tokenparsers\RequirePermissionTokenParser());
     $twig->addTokenParser(new craft\web\twig\tokenparsers\RequireEditionTokenParser());
     $twig->addTokenParser(new craft\web\twig\tokenparsers\RegisterResourceTokenParser('js', craft\helpers\Template::class . '::js', ['allowTagPair' => true, 'allowPosition' => true, 'allowRuntimePosition' => true, 'allowOptions' => true]));
     $twig->addFilter(new Twig\TwigFilter('t', static fn(string $value): string => $value));
     foreach (['url', 'csrfInput', 'actionInput', 'hiddenInput'] as $function) {
         $twig->addFunction(new Twig\TwigFunction($function, static fn() => ''));
     }
-    foreach (['groups/index.twig', 'groups/edit.twig', 'groups/delete.twig'] as $template) {
+    foreach (['groups/index.twig', 'groups/edit.twig', 'groups/delete.twig', 'groups/_fields.twig'] as $template) {
         $source = $twig->getLoader()->getSourceContext($template);
         $twig->compile($twig->parse($twig->tokenize($source)));
     }
@@ -365,12 +377,12 @@ TWIG;
     $loader = new Twig\Loader\ChainLoader([
         new Twig\Loader\ArrayLoader([
             '_layouts/cp' => $layout,
-            'settings/users/groups/_edit' => '<input name="name" value="{{ group.name }}">',
+            'environment-user-groups/groups/_fields' => '<input name="name" value="{{ group.name }}">',
         ]),
         new Twig\Loader\FilesystemLoader(dirname(__DIR__) . '/src/templates'),
     ]);
     $twig = new Twig\Environment($loader, ['autoescape' => 'html']);
-    $twig->addTokenParser(new craft\web\twig\tokenparsers\RequireAdminTokenParser());
+    $twig->addTokenParser(new craft\web\twig\tokenparsers\RequirePermissionTokenParser());
     $twig->addTokenParser(new craft\web\twig\tokenparsers\RequireEditionTokenParser());
     $twig->addTokenParser(new craft\web\twig\tokenparsers\RegisterResourceTokenParser('js', FixtureTemplateResources::class . '::js', ['allowTagPair' => true, 'allowPosition' => true, 'allowRuntimePosition' => true, 'allowOptions' => true]));
     $twig->addFilter(new Twig\TwigFilter('t', static fn(string $value): string => $value));
@@ -384,9 +396,9 @@ TWIG;
     $twig->addFunction(new Twig\TwigFunction('url', static fn($path) => '/admin/' . $path));
     $previousController = $app->controller;
     $app->controller = new class('fixture', $app) extends yii\console\Controller {
-        public function requireAdmin(bool $requireAdminChanges): void
+        public function requirePermission(string $permission): void
         {
-            same(false, $requireAdminChanges, 'Template requires globally enabled admin changes');
+            same(intention\environmentusergroups\Plugin::MANAGE_GROUPS, $permission, 'Wrong template permission guard');
         }
     };
     try {
@@ -420,6 +432,69 @@ final class FixtureTemplateResources
 {
     public static function js(mixed ...$arguments): void {}
 }
+
+$cases['group management permission is registered as a native assignable permission'] = function(): void {
+    $event = new craft\events\RegisterUserPermissionsEvent(['permissions' => [['heading' => 'Existing', 'permissions' => []]]]);
+    intention\environmentusergroups\Plugin::registerPermissions($event);
+    same('Existing', $event->permissions[0]['heading'], 'Existing registration changed');
+    same('Manage environment user groups', $event->permissions[1]['permissions'][intention\environmentusergroups\Plugin::MANAGE_GROUPS]['label'], 'Management permission not registered');
+};
+$cases['native controller permission guard denies users without the management grant'] = function() use ($app): void {
+    $controller = new intention\environmentusergroups\controllers\GroupsController('groups', $app);
+    try {
+        $app->grantedManagement = false;
+        $denied = false;
+        try {
+            $controller->requirePermission(intention\environmentusergroups\Plugin::MANAGE_GROUPS);
+        } catch (yii\web\ForbiddenHttpException) {
+            $denied = true;
+        }
+        same(true, $denied, 'Missing management grant allowed');
+        $app->grantedManagement = true;
+        $controller->requirePermission(intention\environmentusergroups\Plugin::MANAGE_GROUPS);
+    } finally {
+        $app->grantedManagement = false;
+    }
+};
+$cases['delegated managers can assign only their existing non-management permissions'] = function(): void {
+    $hasPermission = static fn(string $name): bool => in_array(strtolower($name), ['accesscp', 'editentries:news', 'environmentusergroups:manage'], true);
+    $policy = intention\environmentusergroups\services\GroupPermissionPolicy::class;
+    same(true, $policy::canAssign('accessCp', false, $hasPermission), 'Own permission denied');
+    same(false, $policy::canAssign('administrateUsers', false, $hasPermission), 'Higher permission allowed');
+    same(false, $policy::canAssign('ENVIRONMENTUSERGROUPS:MANAGE', false, $hasPermission), 'Management delegation allowed');
+    same(true, $policy::canAssign('environmentUserGroups:manage', true, static fn() => false), 'Admin delegation blocked');
+};
+$cases['privileged groups and management roles cannot be edited or deleted by delegated managers'] = function(): void {
+    $policy = intention\environmentusergroups\services\GroupPermissionPolicy::class;
+    $hasPermission = static fn(string $name): bool => strtolower($name) === 'accesscp';
+    same(true, $policy::canManageGroup(['accesscp'], false, $hasPermission), 'Peer group denied');
+    same(true, $policy::canManageGroup([], false, $hasPermission), 'Empty group denied');
+    same(false, $policy::canManageGroup(['accesscp', 'administrateusers'], false, $hasPermission), 'Privileged group allowed');
+    same(false, $policy::canManageGroup(['environmentusergroups:manage'], false, static fn() => true), 'Management role allowed');
+    same(true, $policy::canManageGroup(['administrateusers', 'environmentusergroups:manage'], true, static fn() => false), 'Admin group management denied');
+};
+$cases['permission picker recursively removes higher permissions and management delegation'] = function(): void {
+    $groups = [
+        ['heading' => 'Content', 'permissions' => [
+            'accessCp' => ['label' => 'CP'],
+            'editEntries:news' => ['label' => 'News', 'nested' => [
+                'publishEntries:news' => ['label' => 'Publish'],
+                'deleteEntries:news' => ['label' => 'Delete'],
+            ]],
+            'administrateUsers' => ['label' => 'Administer'],
+        ]],
+        ['heading' => 'Environment User Groups', 'permissions' => [
+            'environmentUserGroups:manage' => ['label' => 'Manage'],
+        ]],
+    ];
+    $policy = intention\environmentusergroups\services\GroupPermissionPolicy::class;
+    $hasPermission = static fn(string $name): bool => in_array($name, ['accessCp', 'editEntries:news', 'publishEntries:news', 'environmentUserGroups:manage'], true);
+    $filtered = $policy::filterPermissionGroups($groups, false, $hasPermission);
+    same(1, count($filtered), 'Protected section still visible');
+    same(['accessCp', 'editEntries:news'], array_keys($filtered[0]['permissions']), 'Higher permission visible');
+    same(['publishEntries:news'], array_keys($filtered[0]['permissions']['editEntries:news']['nested']), 'Higher nested permission visible');
+    same($groups, $policy::filterPermissionGroups($groups, true, static fn() => false), 'Admin permissions changed');
+};
 
 try {
     foreach ($cases as $name => $test) {

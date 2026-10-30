@@ -7,12 +7,15 @@ use craft\enums\CmsEdition;
 use craft\helpers\UrlHelper;
 use craft\models\UserGroup;
 use craft\web\Controller;
+use intention\environmentusergroups\Plugin;
 use intention\environmentusergroups\services\EnvironmentProjectConfig;
+use intention\environmentusergroups\services\GroupPermissionPolicy;
 use yii\web\BadRequestHttpException;
+use yii\web\ForbiddenHttpException;
 use yii\web\NotFoundHttpException;
 use yii\web\Response;
 
-/** Admin-only native group management, independently of allowAdminChanges. */
+/** Permission-controlled native group management, independently of allowAdminChanges. */
 class GroupsController extends Controller
 {
     public function beforeAction($action): bool
@@ -22,7 +25,7 @@ class GroupsController extends Controller
         }
 
         $this->requireCpRequest();
-        $this->requireAdmin(false);
+        $this->requirePermission(Plugin::MANAGE_GROUPS);
         Craft::$app->requireEdition(CmsEdition::Pro);
         if (!Craft::$app->getProjectConfig() instanceof EnvironmentProjectConfig) {
             throw new BadRequestHttpException('Configure EnvironmentProjectConfig and enable PRESERVE_ENVIRONMENT_USER_GROUPS for web and CLI before managing groups here.');
@@ -34,7 +37,7 @@ class GroupsController extends Controller
     public function actionIndex(): Response
     {
         return $this->renderTemplate('environment-user-groups/groups/index', [
-            'groups' => Craft::$app->getUserGroups()->getAllGroups(),
+            'groups' => array_filter(Craft::$app->getUserGroups()->getAllGroups(), fn(UserGroup $group): bool => $this->canManageGroup($group)),
         ]);
     }
 
@@ -69,11 +72,14 @@ class GroupsController extends Controller
         }
         $permissionService = Craft::$app->getUserPermissions();
         foreach ($permissions as $permission) {
-            if ($group->id === null && $permission === 'assignNewUserGroup') {
+            if ($group->id === null && $permission === 'assignNewUserGroup' && Craft::$app->getUser()->getIsAdmin()) {
                 continue;
             }
             if (!is_string($permission) || !$permissionService->validatePermission($permission)) {
                 throw new BadRequestHttpException('Unrecognized permission.');
+            }
+            if (!GroupPermissionPolicy::canAssign($permission, Craft::$app->getUser()->getIsAdmin(), $this->permissionChecker())) {
+                throw new ForbiddenHttpException('You cannot assign this permission to a group.');
             }
         }
 
@@ -128,7 +134,16 @@ class GroupsController extends Controller
 
     private function editResponse(UserGroup $group): Response
     {
-        return $this->renderTemplate('environment-user-groups/groups/edit', ['group' => $group]);
+        $isAdmin = Craft::$app->getUser()->getIsAdmin();
+        return $this->renderTemplate('environment-user-groups/groups/edit', [
+            'group' => $group,
+            'permissionGroups' => GroupPermissionPolicy::filterPermissionGroups(
+                Craft::$app->getUserPermissions()->getAssignablePermissions(),
+                $isAdmin,
+                $this->permissionChecker(),
+            ),
+            'includeGroupPlaceholder' => $isAdmin && $group->id === null,
+        ]);
     }
 
     private function findGroup(int $id): UserGroup
@@ -137,7 +152,24 @@ class GroupsController extends Controller
         if ($group === null) {
             throw new NotFoundHttpException('User group not found.');
         }
+        if (!$this->canManageGroup($group)) {
+            throw new ForbiddenHttpException('This group contains permissions you cannot manage.');
+        }
         return $group;
+    }
+
+    private function canManageGroup(UserGroup $group): bool
+    {
+        return GroupPermissionPolicy::canManageGroup(
+            Craft::$app->getUserPermissions()->getPermissionsByGroupId($group->id),
+            Craft::$app->getUser()->getIsAdmin(),
+            $this->permissionChecker(),
+        );
+    }
+
+    private function permissionChecker(): callable
+    {
+        return static fn(string $permission): bool => Craft::$app->getUser()->checkPermission($permission);
     }
 
     private function positiveId(mixed $id): int

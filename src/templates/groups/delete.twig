@@ -1,5 +1,5 @@
 {% extends '_layouts/cp' %}
-{% requireAdmin false %}
+{% requirePermission 'environmentUserGroups:manage' %}
 {% requireEdition CraftPro %}
 {% set title = 'Delete'|t('app') ~ ': ' ~ group.name %}
 {% set selectedNavItem = 'environment-user-groups' %}

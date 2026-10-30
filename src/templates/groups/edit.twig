@@ -1,5 +1,5 @@
 {% extends '_layouts/cp' %}
-{% requireAdmin false %}
+{% requirePermission 'environmentUserGroups:manage' %}
 {% requireEdition CraftPro %}
 {% set title = group.id ? group.name : 'New user group'|t('app') %}
 {% set selectedNavItem = 'environment-user-groups' %}
@@ -9,7 +9,7 @@
 
 {% block content %}
     {{ actionInput('environment-user-groups/groups/save') }}
-    {% include 'settings/users/groups/_edit' with {group: group, readOnly: false} %}
+    {% include 'environment-user-groups/groups/_fields' %}
     <div class="buttons">
         <button type="submit" class="btn submit">{{ 'Save'|t('app') }}</button>
         <a class="btn" href="{{ url('environment-user-groups') }}">{{ 'Cancel'|t('app') }}</a>

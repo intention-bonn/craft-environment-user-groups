@@ -1,0 +1,51 @@
+{% import '_includes/forms' as forms %}
+
+{% if group.id %}
+    {{ hiddenInput('groupId', group.id) }}
+{% endif %}
+
+{{ forms.textField({
+    first: true,
+    label: 'Name'|t('app'),
+    id: 'name',
+    name: 'name',
+    value: group.name,
+    errors: group.getErrors('name'),
+    autofocus: true,
+    required: true,
+}) }}
+
+{{ forms.textField({
+    label: 'Handle'|t('app'),
+    id: 'handle',
+    name: 'handle',
+    class: 'code',
+    value: group.handle,
+    errors: group.getErrors('handle'),
+    required: true,
+}) }}
+
+{{ forms.textareaField({
+    label: 'Description'|t('app'),
+    id: 'description',
+    name: 'description',
+    value: group.description,
+    errors: group.getErrors('description'),
+}) }}
+
+<hr>
+<h2>{{ 'Permissions'|t('app') }}</h2>
+<div id="permissions">
+    {% include '_includes/permissions' with {
+        subject: group,
+        permissions: permissionGroups,
+        includeGroupPlaceholder: includeGroupPlaceholder,
+        disabled: false,
+    } only %}
+</div>
+
+{% if not group.handle %}
+    {% js %}
+        new Craft.HandleGenerator('#name', '#handle');
+    {% endjs %}
+{% endif %}

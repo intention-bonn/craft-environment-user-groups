@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+- Register `environmentUserGroups:manage` (Manage environment user groups) for
+  delegated group management without making clients Craft admins.
+- Require this permission in the CP navigation, all group actions and templates.
+- Limit delegated managers to assigning permissions they already hold, and to
+  editing/deleting groups whose permissions they can manage.
+- Protect roles containing the management permission from delegated changes;
+  management itself can only be granted through this screen by admins.
+- Filter the native permissions picker for delegated managers. Preserve admin
+  access, elevated-session checks and the existing Project Config write boundary.
+
 ## 0.2.2
 
 - Render explicit Delete and Save submit buttons inside group forms, rather
