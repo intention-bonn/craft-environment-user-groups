@@ -3,7 +3,7 @@
 Related issue: KLM-140. Tested against the installed Craft CMS 5.11.4 source.
 
 Native user groups and their permissions belong to each existing environment.
-Deployment still owns all other Project Config paths. Version 0.3.0 provides a
+Deployment still owns all other Project Config paths. Version 0.3.1 provides a
 permission-controlled Control Panel section for native groups, including environments
 where `allowAdminChanges=false`. This does not unlock Craft's Settings screens.
 
@@ -69,8 +69,8 @@ access to the plugin. Craft admins retain access through normal native checks.
 Native `Settings → Users → User Groups` stays read-only when admin changes are
 disabled. Do not enable admin changes globally for this workflow.
 
-For an existing installation, release/publish version 0.3.0 from this
-repository and update the consuming project's Composer requirement to 0.3.0.
+For an existing installation, release/publish version 0.3.1 from this
+repository and update the consuming project's Composer requirement to 0.3.1.
 The existing `config/app.php` component and environment variable remain valid;
 no new schema migration or plugin reinstallation is required. Deploy the update,
 then use the new plugin screen rather than the native Settings screen.
@@ -86,16 +86,19 @@ and does not unlock Settings. No existing user is granted it automatically.
 
 Delegated managers can assign only permissions they already hold. Both the
 picker and server-side save validation enforce this. They can see/edit/delete
-only groups whose current permissions they can manage. Groups with higher
-permissions, or containing `environmentUserGroups:manage`, are protected from
-delegated changes. Delegated managers cannot grant this management permission
-through the plugin's form; admins can. Craft's separate native user-management
-permissions still govern assignments through the Users screens.
+only groups whose current permissions they can manage, including their own
+management role. This does not depend on who created the group. Groups with
+higher permissions remain protected from delegated changes. Managers who hold
+`environmentUserGroups:manage` can grant it to another group through the picker,
+just like their other permissions. This permits further delegation. Craft's
+separate native user-management permissions still govern assignments through
+the Users screens. Editing or deleting one's own role can remove one's access,
+just as with ordinary native permission changes.
 
 ## Try on a disposable copy
 
 1. Add a Composer path repository for `plugins/environment-user-groups` and
-   require `intention/craft-environment-user-groups:0.3.0` in the test project.
+   require `intention/craft-environment-user-groups:0.3.1` in the test project.
 2. Merge the `projectConfig` component definition from
    `examples/app-component.php` into that project's existing `config/app.php`.
    Keep any existing component customization; do not overwrite it wholesale.

@@ -456,24 +456,26 @@ $cases['native controller permission guard denies users without the management g
         $app->grantedManagement = false;
     }
 };
-$cases['delegated managers can assign only their existing non-management permissions'] = function(): void {
+$cases['delegated managers can assign their existing permissions including management'] = function(): void {
     $hasPermission = static fn(string $name): bool => in_array(strtolower($name), ['accesscp', 'editentries:news', 'environmentusergroups:manage'], true);
     $policy = intention\environmentusergroups\services\GroupPermissionPolicy::class;
     same(true, $policy::canAssign('accessCp', false, $hasPermission), 'Own permission denied');
     same(false, $policy::canAssign('administrateUsers', false, $hasPermission), 'Higher permission allowed');
-    same(false, $policy::canAssign('ENVIRONMENTUSERGROUPS:MANAGE', false, $hasPermission), 'Management delegation allowed');
+    same(true, $policy::canAssign('ENVIRONMENTUSERGROUPS:MANAGE', false, $hasPermission), 'Existing management permission hidden');
+    same(false, $policy::canAssign('environmentUserGroups:manage', false, static fn() => false), 'Unheld management permission allowed');
     same(true, $policy::canAssign('environmentUserGroups:manage', true, static fn() => false), 'Admin delegation blocked');
 };
-$cases['privileged groups and management roles cannot be edited or deleted by delegated managers'] = function(): void {
+$cases['groups with higher permissions remain protected while held management roles are editable'] = function(): void {
     $policy = intention\environmentusergroups\services\GroupPermissionPolicy::class;
     $hasPermission = static fn(string $name): bool => strtolower($name) === 'accesscp';
     same(true, $policy::canManageGroup(['accesscp'], false, $hasPermission), 'Peer group denied');
     same(true, $policy::canManageGroup([], false, $hasPermission), 'Empty group denied');
     same(false, $policy::canManageGroup(['accesscp', 'administrateusers'], false, $hasPermission), 'Privileged group allowed');
-    same(false, $policy::canManageGroup(['environmentusergroups:manage'], false, static fn() => true), 'Management role allowed');
+    same(true, $policy::canManageGroup(['environmentusergroups:manage'], false, static fn() => true), 'Held management role denied');
+    same(false, $policy::canManageGroup(['environmentusergroups:manage'], false, $hasPermission), 'Unheld management role allowed');
     same(true, $policy::canManageGroup(['administrateusers', 'environmentusergroups:manage'], true, static fn() => false), 'Admin group management denied');
 };
-$cases['permission picker recursively removes higher permissions and management delegation'] = function(): void {
+$cases['permission picker includes held management permission and excludes higher rights'] = function(): void {
     $groups = [
         ['heading' => 'Content', 'permissions' => [
             'accessCp' => ['label' => 'CP'],
@@ -490,10 +492,21 @@ $cases['permission picker recursively removes higher permissions and management 
     $policy = intention\environmentusergroups\services\GroupPermissionPolicy::class;
     $hasPermission = static fn(string $name): bool => in_array($name, ['accessCp', 'editEntries:news', 'publishEntries:news', 'environmentUserGroups:manage'], true);
     $filtered = $policy::filterPermissionGroups($groups, false, $hasPermission);
-    same(1, count($filtered), 'Protected section still visible');
+    same(2, count($filtered), 'Management section missing');
+    same(['environmentUserGroups:manage'], array_keys($filtered[1]['permissions']), 'Management permission missing');
     same(['accessCp', 'editEntries:news'], array_keys($filtered[0]['permissions']), 'Higher permission visible');
     same(['publishEntries:news'], array_keys($filtered[0]['permissions']['editEntries:news']['nested']), 'Higher nested permission visible');
     same($groups, $policy::filterPermissionGroups($groups, true, static fn() => false), 'Admin permissions changed');
+};
+$cases['membership-inherited management role stays visible and editable without higher privileges'] = function(): void {
+    $policy = intention\environmentusergroups\services\GroupPermissionPolicy::class;
+    $ownRolePermissions = ['accesscp', 'accessplugin-environment-user-groups', 'environmentusergroups:manage'];
+    $effective = array_merge($ownRolePermissions, ['editentries:news']);
+    $hasPermission = static fn(string $permission): bool => in_array(strtolower($permission), $effective, true);
+    same(true, $policy::canManageGroup($ownRolePermissions, false, $hasPermission), 'Own inherited role hidden');
+    same(true, $policy::canAssign('environmentUserGroups:manage', false, $hasPermission), 'Delegation from own role denied');
+    same(false, $policy::canManageGroup(array_merge($ownRolePermissions, ['administrateusers']), false, $hasPermission), 'Higher role editable');
+    same(false, $policy::canAssign('administrateusers', false, $hasPermission), 'Higher permission assignable');
 };
 
 try {

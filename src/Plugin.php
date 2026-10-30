@@ -42,7 +42,7 @@ class Plugin extends \craft\base\Plugin
             'permissions' => [
                 self::MANAGE_GROUPS => [
                     'label' => 'Manage environment user groups',
-                    'info' => 'Create, edit and delete groups within your own permissions. Delegated managers cannot grant management through this screen.',
+                    'info' => 'Create, edit and delete groups within your own permissions, including delegating group management.',
                 ],
             ],
         ];

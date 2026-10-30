@@ -13,9 +13,9 @@ final class GroupPermissionPolicy
             return true;
         }
 
-        // Only admins may delegate management itself, including through groups.
-        return strcasecmp($permission, self::MANAGE_PERMISSION) !== 0
-            && $hasPermission($permission);
+        // Management follows the same rule as all other permissions: a user
+        // who already holds it may grant it to a group.
+        return $hasPermission($permission);
     }
 
     public static function canManageGroup(array $permissions, bool $isAdmin, callable $hasPermission): bool

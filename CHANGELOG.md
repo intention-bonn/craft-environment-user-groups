@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+- Let delegated managers see/edit their own management role and other groups
+  whose permissions they already hold, regardless of who created the group.
+- Include the management permission in their permission picker and allow it to
+  be granted to another group when the acting user already holds it.
+- Continue rejecting higher permissions and edits/deletions of groups containing
+  rights the manager does not hold. No existing user receives new permissions.
+
 ## 0.3.0
 
 - Register `environmentUserGroups:manage` (Manage environment user groups) for
