@@ -1,11 +1,11 @@
-# Environment User Groups — proof of concept
+# Environment User Groups
 
 Related issue: KLM-140. Tested against the installed Craft CMS 5.11.4 source.
 
 Native user groups and their permissions belong to each existing environment.
-Deployment still owns all other Project Config paths. This package is **not
-installed or enabled in the host project**; its deployment pipeline, database,
-Composer dependencies and existing configuration have not been changed.
+Deployment still owns all other Project Config paths. Version 0.2.0 also adds an
+admin-only Control Panel section for native groups, including environments
+where `allowAdminChanges=false`. This does not unlock Craft's Settings screens.
 
 ## How preservation works
 
@@ -42,13 +42,42 @@ silently modifying another setting. The special `admins` 2FA value is supported.
 Other third-party configuration can also reference native groups; that requires
 a project-specific integration review before activation.
 
-`allowAdminChanges`, Project Config `readOnly`, and `writeYamlAutomatically` keep
-their original values. No global permission or configuration lock is disabled.
+`allowAdminChanges` and `writeYamlAutomatically` keep their original values.
+The group actions open a narrowly scoped write capability for one group UUID
+and its permissions. The native Project Config `readOnly` flag is restored in
+`finally` after each write, including failures. Public writes to other config
+paths are rejected inside that scope. Craft still updates its group-name
+metadata and timestamp as part of a normal group save.
+
+## Manage groups when Settings is read-only
+
+Log in as a Craft **admin**, then use the plugin's **User Groups** item in the
+Control Panel sidebar, or open `/admin/environment-user-groups` (adjust the
+`admin` prefix if your project uses another CP trigger).
+
+Create/edit groups and select native Craft and plugin permissions on this
+screen. Memberships are still managed in Craft's existing Users screens.
+Group mutations require CP requests, POST, native CSRF validation and an
+elevated session; the screen uses Craft's existing password confirmation UI.
+Deletion has a separate confirmation screen. Groups referenced by the default
+group or group-specific 2FA policy cannot be deleted here until those references
+are resolved. The plugin does not rewrite those settings automatically.
+
+Craft Pro and the bootstrap preservation component are required. Non-admin
+accounts cannot access these actions, even if they have access to the plugin.
+Native `Settings → Users → User Groups` stays read-only when admin changes are
+disabled. Do not enable admin changes globally for this workflow.
+
+For an existing 0.1.0 installation, release/publish version 0.2.0 from this
+repository and update the consuming project's Composer requirement to 0.2.0.
+The existing `config/app.php` component and environment variable remain valid;
+no new schema migration or plugin reinstallation is required. Deploy the update,
+then use the new plugin screen rather than the native Settings screen.
 
 ## Try on a disposable copy
 
 1. Add a Composer path repository for `plugins/environment-user-groups` and
-   require `intention/craft-environment-user-groups:0.1.0` in the test project.
+   require `intention/craft-environment-user-groups:0.2.0` in the test project.
 2. Merge the `projectConfig` component definition from
    `examples/app-component.php` into that project's existing `config/app.php`.
    Keep any existing component customization; do not overwrite it wholesale.
@@ -76,10 +105,10 @@ Database restores are outside this protection and can overwrite groups.
 
 ## Run isolated checks
 
-From the host project root:
+From this standalone repository, using an existing Craft project's dependencies:
 
 ```sh
-php plugins/environment-user-groups/tests/run.php
+CRAFT_TEST_VENDOR_PATH=/absolute/path/to/craft-project/vendor php tests/run.php
 ```
 
 For a standalone checkout set `CRAFT_TEST_VENDOR_PATH` to a directory containing
@@ -91,12 +120,12 @@ Persistence and native service/database side effects are not integration-tested.
 
 ## Remaining before client use
 
-This PoC proves the narrow preservation boundary, not a complete group manager.
-Native group save/delete actions are blocked when `allowAdminChanges=false`.
-A narrowly authorized group-management screen and endpoints are still needed
-for that production workflow. Do not enable admin changes globally to work
-around that restriction. Non-admin client managers will also require explicit
-delegation rules, server-side permission validation and elevated-session checks.
+The plugin supports admin group managers. Delegating management to non-admin
+client accounts would require an additional explicit permission and rules for
+which permissions that account may grant. This version does not provide that
+delegation. Automated checks cover config preservation, the bounded group write
+scope and native Twig compilation; they do not replace a real browser/DB test
+of group creation, permission changes, membership and deletion on staging.
 
 Before activation, review references to group UUIDs in other settings and
 plugins, test a full deployment on an isolated DB copy, and decide which initial

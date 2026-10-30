@@ -15,7 +15,7 @@ spl_autoload_register(function(string $class): void {
     if (str_starts_with($class, $prefix)) {
         require dirname(__DIR__) . '/src/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
     }
-});
+}, true, true);
 
 use craft\models\ReadOnlyProjectConfigData;
 use craft\services\ProjectConfig;
@@ -54,6 +54,14 @@ final class FixtureApplication extends yii\console\Application
             {
                 return (object)['allowAdminChanges' => false];
             }
+        };
+    }
+
+    public function getMutex(): object
+    {
+        return new class {
+            public function acquire(string $name): bool { return true; }
+            public function release(string $name): bool { return true; }
         };
     }
 }
@@ -259,12 +267,91 @@ $cases['bootstrap example is opt-in and preserves native read-only configuration
         }
         same(true, class_exists(intention\environmentusergroups\Plugin::class), 'Plugin class did not load');
         same(true, class_exists(intention\environmentusergroups\console\controllers\ConfigController::class), 'Preview controller did not load');
+        same(true, class_exists(intention\environmentusergroups\controllers\GroupsController::class), 'Group controller did not load');
     } finally {
         if ($previous === null) {
             unset($_SERVER[$key]);
         } else {
             $_SERVER[$key] = $previous;
         }
+    }
+};
+
+$cases['scoped native group writes work without unlocking other settings'] = function() use ($environment): void {
+    $service = new FixtureProjectConfig(['environment' => $environment, 'readOnly' => true, 'writeYamlAutomatically' => false]);
+    $uid = '3912130e-00d1-4d30-b7ab-495546c9e80b';
+    $path = 'users.groups.' . $uid;
+    $service->withGroupChanges(function() use ($service, $path): void {
+        same(true, $service->readOnly, 'Whole callback was unlocked');
+        $service->set($path, ['name' => 'New group', 'handle' => 'newGroup', 'permissions' => []], updateTimestamp: false);
+        same(true, $service->readOnly, 'Group write did not restore lock');
+        $service->set($path . '.permissions', ['accesscp'], updateTimestamp: false);
+    });
+    same(['accesscp'], $service->get($path . '.permissions'), 'Group permissions not saved');
+    same($environment['fields'], $service->get('fields'), 'Fields changed');
+    same($environment['sections'], $service->get('sections'), 'Sections changed');
+    same($environment['users']['allowPublicRegistration'], $service->get('users.allowPublicRegistration'), 'User settings changed');
+    same(true, $service->readOnly, 'Read-only lock lost');
+    $service->withGroupChanges(fn() => $service->remove($path));
+    same(null, $service->get($path), 'Group not deleted');
+    same($environment['users']['groups'], $service->get('users.groups'), 'Other groups changed');
+};
+$cases['group scope rejects parent, sibling and arbitrary child config writes'] = function() use ($environment): void {
+    $service = new FixtureProjectConfig(['environment' => $environment, 'readOnly' => true, 'writeYamlAutomatically' => false]);
+    foreach (['users', 'users.groups', 'users.defaultGroup', 'users.allowPublicRegistration', 'fields.title', 'sections.news', 'plugins.formie', 'users.groups.invalid', 'users.groups.3912130e-00d1-4d30-b7ab-495546c9e80b.name'] as $path) {
+        try {
+            $service->withGroupChanges(fn() => $service->set($path, ['unexpected']));
+        } catch (yii\base\NotSupportedException) {
+            same(true, $service->readOnly, 'Scope left config unlocked');
+            continue;
+        }
+        throw new RuntimeException('Unexpected config write allowed: ' . $path);
+    }
+    same($environment, $service->get(), 'Rejected write changed config');
+};
+$cases['group authorization scope and read-only flag are restored after exceptions'] = function() use ($environment): void {
+    $service = new FixtureProjectConfig(['environment' => $environment, 'readOnly' => true, 'writeYamlAutomatically' => false]);
+    try {
+        $service->withGroupChanges(static function(): void { throw new RuntimeException('expected'); });
+    } catch (RuntimeException) {
+        // A subsequent unscoped group write must still be blocked.
+    }
+    try {
+        $service->set('users.groups.3912130e-00d1-4d30-b7ab-495546c9e80b', ['name' => 'Forbidden']);
+    } catch (yii\base\NotSupportedException) {
+        same(true, $service->readOnly, 'Exception changed read-only flag');
+        return;
+    }
+    throw new RuntimeException('Scope leaked after exception');
+};
+$cases['group event callbacks cannot write unrelated config while a group is being saved'] = function() use ($environment): void {
+    $service = new FixtureProjectConfig(['environment' => $environment, 'readOnly' => true, 'writeYamlAutomatically' => false]);
+    $service->on(ProjectConfig::EVENT_ADD_ITEM, function($event) use ($service): void {
+        if (str_starts_with($event->path, 'users.groups.')) {
+            $service->set('fields.title.name', 'Forbidden nested write');
+        }
+    });
+    try {
+        $service->withGroupChanges(fn() => $service->set('users.groups.3912130e-00d1-4d30-b7ab-495546c9e80b', ['name' => 'Test'], updateTimestamp: false));
+    } catch (yii\base\NotSupportedException) {
+        same($environment['fields'], $service->get('fields'), 'Event changed fields');
+        same(true, $service->readOnly, 'Event failure left config unlocked');
+        return;
+    }
+    throw new RuntimeException('Event bypassed write boundary');
+};
+$cases['group templates compile with native Craft token parsers'] = function(): void {
+    $twig = new Twig\Environment(new Twig\Loader\FilesystemLoader(dirname(__DIR__) . '/src/templates'));
+    $twig->addTokenParser(new craft\web\twig\tokenparsers\RequireAdminTokenParser());
+    $twig->addTokenParser(new craft\web\twig\tokenparsers\RequireEditionTokenParser());
+    $twig->addTokenParser(new craft\web\twig\tokenparsers\RegisterResourceTokenParser('js', craft\helpers\Template::class . '::js', ['allowTagPair' => true, 'allowPosition' => true, 'allowRuntimePosition' => true, 'allowOptions' => true]));
+    $twig->addFilter(new Twig\TwigFilter('t', static fn(string $value): string => $value));
+    foreach (['url', 'csrfInput', 'actionInput', 'hiddenInput'] as $function) {
+        $twig->addFunction(new Twig\TwigFunction($function, static fn() => ''));
+    }
+    foreach (['groups/index.twig', 'groups/edit.twig', 'groups/delete.twig'] as $template) {
+        $source = $twig->getLoader()->getSourceContext($template);
+        $twig->compile($twig->parse($twig->tokenize($source)));
     }
 };
 

@@ -1,0 +1,16 @@
+{% extends '_layouts/cp' %}
+{% requireAdmin false %}
+{% requireEdition CraftPro %}
+{% set title = group.id ? group.name : 'New user group'|t('app') %}
+{% set selectedNavItem = 'environment-user-groups' %}
+{% set fullPageForm = true %}
+{% set crumbs = [{label: 'User Groups'|t('app'), url: url('environment-user-groups')}] %}
+
+{% block content %}
+    {{ actionInput('environment-user-groups/groups/save') }}
+    {% include 'settings/users/groups/_edit' with {group: group, readOnly: false} %}
+{% endblock %}
+
+{% js %}
+    new Craft.ElevatedSessionForm('#main-form');
+{% endjs %}
