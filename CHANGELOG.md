@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.3
+
+- Remove the ENV activation switch. Preservation now follows the plugin's
+  enabled Project Config registration, including install/enable/disable/remove
+  transitions during the same deployment. Safe mode and `disabledPlugins` are
+  respected without loading the plugin service during bootstrap.
+- Keep group management unavailable when the plugin is inactive.
+- Update the required `config/app.php` factory to tolerate Composer removal.
+  Existing projects must replace their old ENV-conditional factory; see README.
+- Add lifecycle tests using native Craft YAML loading and config application.
+
 ## 0.3.2
 
 - Give a non-admin creator with native View users / Edit users permissions the

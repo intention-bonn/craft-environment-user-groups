@@ -28,8 +28,12 @@ class GroupsController extends Controller
         $this->requireCpRequest();
         $this->requirePermission(Plugin::MANAGE_GROUPS);
         Craft::$app->requireEdition(CmsEdition::Pro);
-        if (!Craft::$app->getProjectConfig() instanceof EnvironmentProjectConfig) {
-            throw new BadRequestHttpException('Configure EnvironmentProjectConfig and enable PRESERVE_ENVIRONMENT_USER_GROUPS for web and CLI before managing groups here.');
+        $config = Craft::$app->getProjectConfig();
+        if (!$config instanceof EnvironmentProjectConfig) {
+            throw new BadRequestHttpException('Configure EnvironmentProjectConfig in config/app.php for web and CLI before managing groups here.');
+        }
+        if (!$config->isPreservationEnabled()) {
+            throw new ForbiddenHttpException('Environment User Groups must be installed and enabled.');
         }
 
         return true;

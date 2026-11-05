@@ -22,11 +22,17 @@ class ConfigController extends Controller
             return ExitCode::CONFIG;
         }
 
+        if (!$config->isPreservationEnabled()) {
+            $this->stderr("Environment User Groups must be installed and enabled. No configuration was applied.\n");
+            return ExitCode::CONFIG;
+        }
+
         $local = $config->get();
         $effective = $config->get(null, true);
         $localGroups = $local['users']['groups'] ?? null;
-        if (($effective['users']['groups'] ?? null) !== $localGroups) {
-            $this->stderr("Group preservation check failed. Nothing was applied.\n");
+        if (!$config->isPreservationEnabled($effective)
+            || ($effective['users']['groups'] ?? null) !== $localGroups) {
+            $this->stderr("Group preservation check failed. Check whether incoming Project Config disables or removes the plugin. Nothing was applied.\n");
             return ExitCode::UNSPECIFIED_ERROR;
         }
 

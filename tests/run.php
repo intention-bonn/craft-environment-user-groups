@@ -28,6 +28,8 @@ final class FixtureApplication extends yii\console\Application
     public bool $installed = true;
     public craft\enums\CmsEdition $edition = craft\enums\CmsEdition::Pro;
     public bool $grantedManagement = false;
+    public bool $safeMode = false;
+    public array|string $disabledPlugins = [];
     public ?yii\db\Connection $assignmentDb = null;
     public function getDb(): yii\db\Connection
     {
@@ -56,10 +58,11 @@ final class FixtureApplication extends yii\console\Application
 
     public function getConfig(): object
     {
-        return new class {
+        return new class($this) {
+            public function __construct(private FixtureApplication $app) {}
             public function getGeneral(): object
             {
-                return (object)['allowAdminChanges' => false];
+                return (object)['allowAdminChanges' => false, 'safeMode' => $this->app->safeMode, 'disabledPlugins' => $this->app->disabledPlugins];
             }
         };
     }
@@ -171,7 +174,7 @@ $incoming = [
     ],
     'fields' => ['title' => ['name' => 'New title'], 'new' => ['name' => 'New field']],
     'sections' => ['news' => ['name' => 'Updated news']],
-    'plugins' => ['formie' => ['enabled' => true, 'schemaVersion' => '3.0']],
+    'plugins' => ['environment-user-groups' => ['enabled' => true, 'schemaVersion' => '1.0'], 'formie' => ['enabled' => true, 'schemaVersion' => '3.0']],
     'sites' => ['primary' => ['name' => 'Updated site']],
     'system' => ['schemaVersion' => '5.11.0', 'edition' => 'pro'],
     'meta' => ['__names__' => ['field-name' => 'Incoming name']],
@@ -187,7 +190,7 @@ $environment = [
     ],
     'fields' => ['title' => ['name' => 'Old title'], 'removed' => ['name' => 'Deleted field']],
     'sections' => ['news' => ['name' => 'Old news']],
-    'plugins' => ['formie' => ['enabled' => false, 'schemaVersion' => '2.0']],
+    'plugins' => ['environment-user-groups' => ['enabled' => true, 'schemaVersion' => '1.0'], 'formie' => ['enabled' => false, 'schemaVersion' => '2.0']],
     'sites' => ['primary' => ['name' => 'Old site']],
     'system' => ['schemaVersion' => '5.10.0', 'edition' => 'pro'],
     'meta' => ['__names__' => ['field-name' => 'Previous name']],
@@ -300,20 +303,20 @@ $cases['new installation uses incoming seed groups'] = function() use ($app, $in
         $app->installed = true;
     }
 };
-$cases['bootstrap example is opt-in and preserves native read-only configuration'] = function(): void {
+$cases['bootstrap needs no environment flag and retains native settings'] = function(): void {
     $key = 'PRESERVE_ENVIRONMENT_USER_GROUPS';
     $previous = $_SERVER[$key] ?? null;
     try {
-        foreach (['false', 'true'] as $enabled) {
-            $_SERVER[$key] = $enabled;
+        foreach ([null, 'false', 'true'] as $obsoleteFlag) {
+            unset($_SERVER[$key]);
+            if ($obsoleteFlag !== null) {
+                $_SERVER[$key] = $obsoleteFlag;
+            }
             $definition = require dirname(__DIR__) . '/examples/app-component.php';
             $service = $definition['components']['projectConfig']();
-            same($enabled === 'true' ? EnvironmentProjectConfig::class : ProjectConfig::class, $service::class, 'Opt-in class incorrect');
+            same(EnvironmentProjectConfig::class, $service::class, 'Bootstrap still depends on ENV');
             same(true, $service->readOnly, 'Bootstrap unlocked config');
         }
-        same(true, class_exists(intention\environmentusergroups\Plugin::class), 'Plugin class did not load');
-        same(true, class_exists(intention\environmentusergroups\console\controllers\ConfigController::class), 'Preview controller did not load');
-        same(true, class_exists(intention\environmentusergroups\controllers\GroupsController::class), 'Group controller did not load');
     } finally {
         if ($previous === null) {
             unset($_SERVER[$key]);
@@ -321,6 +324,102 @@ $cases['bootstrap example is opt-in and preserves native read-only configuration
             $_SERVER[$key] = $previous;
         }
     }
+};
+$cases['incoming plugin registration controls YAML loading and direct applies'] = function() use ($incoming, $environment, $directory): void {
+    foreach (['enabled', 'disabled', 'uninstalled'] as $state) {
+        $config = $incoming;
+        if ($state === 'uninstalled') {
+            unset($config['plugins']['environment-user-groups']);
+        } else {
+            $config['plugins']['environment-user-groups']['enabled'] = $state === 'enabled';
+        }
+        foreach (['enabled', 'disabled', 'uninstalled'] as $previousState) {
+            $local = $environment;
+            if ($previousState === 'uninstalled') {
+                unset($local['plugins']['environment-user-groups']);
+            } else {
+                $local['plugins']['environment-user-groups']['enabled'] = $previousState === 'enabled';
+            }
+            file_put_contents($directory . '/project.yaml', Yaml::dump($config, 12));
+            $service = new FixtureProjectConfig(['environment' => $local, 'readOnly' => true, 'writeYamlAutomatically' => false]);
+            same($previousState === 'enabled', $service->isPreservationEnabled(), 'Current registration ignored');
+            $expected = $state === 'enabled' ? GroupConfigOverlay::merge($config, $local) : $config;
+            same($expected, $service->get(null, true), 'Incorrect YAML behavior: ' . $previousState . ' -> ' . $state);
+            $service->applyConfigChanges($config);
+            $actual = $service->get();
+            // Native apply appends newly installed plugins; map order is immaterial.
+            ksort($expected['plugins']);
+            ksort($actual['plugins']);
+            same($expected, $actual, 'Incorrect apply behavior: ' . $previousState . ' -> ' . $state);
+            same($state === 'enabled', $service->isPreservationEnabled(), 'Working registration not refreshed');
+            same(true, $service->readOnly, 'Transition unlocked settings');
+        }
+    }
+};
+$cases['uninstalled and disabled plugins cannot authorize scoped writes'] = function() use ($environment): void {
+    foreach ([null, false] as $enabled) {
+        $local = $environment;
+        if ($enabled === null) {
+            unset($local['plugins']['environment-user-groups']);
+        } else {
+            $local['plugins']['environment-user-groups']['enabled'] = $enabled;
+        }
+        $service = new FixtureProjectConfig(['environment' => $local, 'readOnly' => true, 'writeYamlAutomatically' => false]);
+        $called = false;
+        try {
+            $service->withGroupChanges(function() use (&$called): void { $called = true; });
+            throw new RuntimeException('Inactive plugin authorized group changes');
+        } catch (yii\base\NotSupportedException) {
+            same(false, $called, 'Inactive callback ran');
+            same($local, $service->get(), 'Inactive scope changed config');
+        }
+    }
+};
+$cases['safe mode and disabledPlugins bypass preservation without loading plugins'] = function() use ($app, $incoming, $environment, $directory): void {
+    try {
+        foreach ([[true, []], [false, '*'], [false, ['environment-user-groups']]] as [$safeMode, $disabled]) {
+            $app->safeMode = $safeMode;
+            $app->disabledPlugins = $disabled;
+            file_put_contents($directory . '/project.yaml', Yaml::dump($incoming, 12));
+            $service = new FixtureProjectConfig(['environment' => $environment, 'writeYamlAutomatically' => false]);
+            same(false, $service->isPreservationEnabled(), 'Forced disable ignored');
+            same($incoming, $service->get(null, true), 'Forced disable still overlaid YAML');
+            $service->applyConfigChanges($incoming);
+            same($incoming, $service->get(), 'Forced disable still overlaid import');
+        }
+    } finally {
+        $app->safeMode = false;
+        $app->disabledPlugins = [];
+    }
+};
+
+$cases['preview verifies active protection and rejects incoming plugin removal even with identical groups'] = function() use ($app, $incoming, $environment, $directory): void {
+    $controller = new class('config', $app) extends intention\environmentusergroups\console\controllers\ConfigController {
+        public string $output = '';
+        public function stdout($string) { $this->output .= $string; }
+        public function stderr($string) { $this->output .= $string; }
+    };
+    foreach (['enabled', 'disabled', 'uninstalled'] as $state) {
+        $config = $incoming;
+        // Identical groups must not mask an upcoming loss of protection.
+        $config['users']['groups'] = $environment['users']['groups'];
+        if ($state === 'uninstalled') {
+            unset($config['plugins']['environment-user-groups']);
+        } else {
+            $config['plugins']['environment-user-groups']['enabled'] = $state === 'enabled';
+        }
+        $yaml = Yaml::dump($config, 12);
+        file_put_contents($directory . '/project.yaml', $yaml);
+        $service = new FixtureProjectConfig(['environment' => $environment, 'writeYamlAutomatically' => false]);
+        $controller->output = '';
+        same($state === 'enabled' ? yii\console\ExitCode::OK : yii\console\ExitCode::UNSPECIFIED_ERROR, $controller->actionPreview(), 'Preview misreported incoming lifecycle state');
+        same($environment, $service->get(), 'Preview applied config');
+        same($yaml, file_get_contents($directory . '/project.yaml'), 'Preview wrote YAML');
+    }
+    $local = $environment;
+    unset($local['plugins']['environment-user-groups']);
+    new FixtureProjectConfig(['environment' => $local, 'writeYamlAutomatically' => false]);
+    same(yii\console\ExitCode::CONFIG, $controller->actionPreview(), 'Inactive preview passed');
 };
 
 $cases['scoped native group writes work without unlocking other settings'] = function() use ($environment): void {

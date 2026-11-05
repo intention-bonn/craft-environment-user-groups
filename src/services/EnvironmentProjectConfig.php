@@ -8,12 +8,32 @@ use craft\services\ProjectConfig;
 use yii\base\NotSupportedException;
 
 /**
- * Opt-in bootstrap component. Everything except the incoming users.groups
- * subtree is handled by the original Craft implementation.
+ * Bootstrap component activated by the plugin registration. Everything except
+ * the incoming users.groups subtree uses the original Craft implementation.
  */
 class EnvironmentProjectConfig extends ProjectConfig
 {
+    private const PLUGIN_HANDLE = 'environment-user-groups';
+
     private bool $groupChangesAllowed = false;
+
+    /** Read config directly: loading the plugin service here would recurse. */
+    public function isPreservationEnabled(?array $config = null): bool
+    {
+        if (!Craft::$app->getIsInstalled()) {
+            return false;
+        }
+
+        $general = Craft::$app->getConfig()->getGeneral();
+        $disabled = $general->disabledPlugins;
+        if ($general->safeMode || $disabled === '*'
+            || (is_array($disabled) && in_array(self::PLUGIN_HANDLE, $disabled, true))) {
+            return false;
+        }
+
+        $config ??= $this->getCurrentWorkingConfig()->export();
+        return ($config['plugins'][self::PLUGIN_HANDLE]['enabled'] ?? false) === true;
+    }
 
     /**
      * Only the plugin's authorized group actions opt into this scope. The
@@ -21,6 +41,10 @@ class EnvironmentProjectConfig extends ProjectConfig
      */
     public function withGroupChanges(callable $callback): mixed
     {
+        if (!$this->isPreservationEnabled()) {
+            throw new NotSupportedException('Environment User Groups must be installed and enabled before managing groups.');
+        }
+
         $previous = $this->groupChangesAllowed;
         $this->groupChangesAllowed = true;
         try {
@@ -55,8 +79,9 @@ class EnvironmentProjectConfig extends ProjectConfig
     {
         $incoming = parent::getExternalConfig();
 
-        // A brand-new installation has no environment state to preserve.
-        if (!Craft::$app->getIsInstalled()) {
+        // Use the incoming registration so installation, disabling and removal
+        // take effect during this same apply, regardless of event ordering.
+        if (!$this->isPreservationEnabled($incoming->export())) {
             return $incoming;
         }
 
@@ -68,7 +93,7 @@ class EnvironmentProjectConfig extends ProjectConfig
 
     public function applyConfigChanges(array $configData): void
     {
-        if (Craft::$app->getIsInstalled()) {
+        if ($this->isPreservationEnabled($configData)) {
             $configData = GroupConfigOverlay::merge($configData, $this->getInternalConfig()->export());
         }
 

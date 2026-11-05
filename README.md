@@ -8,16 +8,16 @@ On an existing environment, deployment preserves that environment's groups and
 group permissions. The rest of Project Config continues to come from the
 repository.
 
-**Installation requires all three: the Composer package, the `projectConfig`
-component in `config/app.php`, and `PRESERVE_ENVIRONMENT_USER_GROUPS=true`.**
-Installing or enabling the plugin alone does not activate preservation.
+**Setup requires the Composer package, the `projectConfig` component in
+`config/app.php`, and installation/activation of the plugin in Craft.**
+Preservation follows the plugin registration automatically; no ENV switch is needed.
 
 ## Requirements
 
 - PHP 8.2 or later, within the package's `^8.2` constraint.
 - Craft CMS Pro, version 5.11.4 or later within the 5.11.x series.
 - Access to intention's private Composer registry.
-- The preservation component and environment flag enabled for both web and CLI.
+- The bootstrap component configured for both web and CLI.
 
 Other Craft versions are not currently supported by the Composer constraint.
 
@@ -45,13 +45,13 @@ tokens to the project or this plugin repository.
 ### 2. Install the package
 
 ```sh
-composer require intention/craft-environment-user-groups:0.3.2
+composer require intention/craft-environment-user-groups:0.3.3
 ```
 
 With DDEV:
 
 ```sh
-ddev composer require intention/craft-environment-user-groups:0.3.2
+ddev composer require intention/craft-environment-user-groups:0.3.3
 ```
 
 This installs the package and its autoloader. It does not replace the following
@@ -82,7 +82,7 @@ return [
         'projectConfig' => function() {
             $config = App::projectConfigConfig();
 
-            if (App::env('PRESERVE_ENVIRONMENT_USER_GROUPS') === true) {
+            if (class_exists(EnvironmentProjectConfig::class)) {
                 $config['class'] = EnvironmentProjectConfig::class;
             }
 
@@ -93,29 +93,20 @@ return [
 ```
 
 The factory starts from Craft's own component configuration. It retains the
-normal read-only and automatic YAML-writing settings and changes the component
-class only when the flag is true. See also [the component example](examples/app-component.php).
+normal read-only and automatic YAML-writing settings. If the package is present,
+it uses the wrapper component, which activates protection only when the plugin
+is enabled in Project Config. `class_exists()` allows the same configuration to
+keep working after the Composer package is removed. See also
+[the component example](examples/app-component.php).
 
 Use `config/app.php`, rather than only `app.web.php`, so deployment commands
 and Control Panel requests use the same preservation policy.
-
-### 4. Enable preservation on each environment
-
-Add this to the project's `.env` or equivalent environment configuration:
-
-```dotenv
-PRESERVE_ENVIRONMENT_USER_GROUPS=true
-```
-
-Set it independently on local, staging and production wherever groups should
-remain environment-specific. The flag must be visible to **both PHP web requests
-and the CLI process used by deployment**.
 
 Leave your existing `allowAdminChanges` setting as it is. The plugin's group
 screen works with `allowAdminChanges=false`; enabling all administrative changes
 is unnecessary.
 
-### 5. Register the plugin in Craft
+### 4. Register the plugin in Craft
 
 On your local development environment:
 
@@ -131,15 +122,16 @@ ddev craft plugin/install environment-user-groups
 
 Craft adds its normal plugin registration to Project Config. Commit the project
 changes needed for deployment: `composer.json`, `composer.lock`, `config/app.php`
-and the generated plugin registration in `config/project/`. The environment
-flag belongs in each environment's configuration, not in Git.
+and the generated plugin registration in `config/project/`.
 
 On existing target environments, use the project's normal plugin/dependency and
 Project Config deployment workflow. The package and `app.php` configuration must
-be available, and the flag enabled, **before `project-config/apply` runs**. Do not
+be available **before `project-config/apply` runs**. The incoming Project Config
+must include the enabled plugin registration. This protects existing groups
+even when that deployment installs or re-enables the plugin. Do not
 unlock production settings just to run the local installation command there.
 
-### 6. Verify the setup
+### 5. Verify the setup
 
 ```sh
 php craft environment-user-groups/config/preview
@@ -182,12 +174,12 @@ group does not automatically add its creator or any other user as a member.
 
 As an admin, open **Users → the client → Permissions** and grant:
 
-| Permission | Purpose |
-| --- | --- |
-| Access the control panel | Log in to the CP. |
-| Access Environment User Groups | Open the plugin. |
-| Environment User Groups → Manage environment user groups | Create, edit and delete environment groups. |
-| View users and Edit users | Use Craft's user-management screens to assign users. |
+| Permission                                               | Purpose                                              |
+| -------------------------------------------------------- | ---------------------------------------------------- |
+| Access the control panel                                 | Log in to the CP.                                    |
+| Access Environment User Groups                           | Open the plugin.                                     |
+| Environment User Groups → Manage environment user groups | Create, edit and delete environment groups.          |
+| View users and Edit users                                | Use Craft's user-management screens to assign users. |
 
 The custom permission handle is `environmentUserGroups:manage`. It can be
 assigned directly to a user or through a group. Admins retain their normal full
@@ -236,14 +228,14 @@ The component overlays only **`users.groups`** in the incoming Project Config,
 using the target environment's internal Project Config as the source. It
 replaces the complete group collection rather than merging group UUIDs.
 
-| Scenario on an existing target environment | Result |
-| --- | --- |
-| A local-only group is included in the deployed YAML | It is not added to staging/production. |
-| A group exists only on production | It remains on production after deployment. |
-| Someone changes a group's permissions on production | Production keeps its permissions. |
-| Someone deliberately deletes a group on production | Deployment does not restore it. |
-| The target has zero groups | It keeps zero groups. |
-| A field, section or other setting changes in Git | The normal Craft deployment applies it. |
+| Scenario on an existing target environment          | Result                                     |
+| --------------------------------------------------- | ------------------------------------------ |
+| A local-only group is included in the deployed YAML | It is not added to staging/production.     |
+| A group exists only on production                   | It remains on production after deployment. |
+| Someone changes a group's permissions on production | Production keeps its permissions.          |
+| Someone deliberately deletes a group on production  | Deployment does not restore it.            |
+| The target has zero groups                          | It keeps zero groups.                      |
+| A field, section or other setting changes in Git    | The normal Craft deployment applies it.    |
 
 The existing `project-config/apply` command uses this component; no replacement
 apply command is required. Explicit array imports through `applyConfigChanges()`
@@ -253,6 +245,23 @@ use the same group-preservation rule.
 the incoming groups as initial seed data because there is no environment state
 to preserve yet.
 
+### Plugin lifecycle
+
+- Installing and enabling the plugin activates management and preservation.
+- During config imports, the **incoming** plugin registration determines whether
+  groups are preserved. Installing/re-enabling protects existing target groups
+  immediately; disabling/removing the registration uses native group handling
+  in that same apply. Other plugin registrations remain deployment-owned.
+- Disabling or uninstalling the plugin does not itself delete native user
+  groups. Subsequent config applies can update or remove them as normal.
+- Craft safe mode and `disabledPlugins` also turn off preservation.
+- The bootstrap wrapper can remain configured after uninstall; it passes
+  configuration through normally. If the package is removed too, the factory's
+  `class_exists()` check falls back to Craft's original component.
+- An enabled registration deployed again can reinstall/re-enable the plugin,
+  as with other Craft plugins. Keep the repository registration in sync with
+  the intended lifecycle state.
+
 ### Groups still appear in Git diffs
 
 This is expected. Native Craft still writes group YAML files, group-name
@@ -261,8 +270,8 @@ group configuration is applied; it does not exclude group files from Git or
 stop native YAML generation.
 
 A group appearing in the repository therefore does not mean it will be created
-on an existing protected target. The target must have the component and flag
-configured before applying that repository's Project Config.
+on an existing protected target. The target must have the bootstrap component
+configured, and the incoming Project Config must register the plugin as enabled.
 
 ### What remains deployment-owned?
 
@@ -278,9 +287,9 @@ manager also rejects deleting a group referenced by either of these settings.
 Third-party plugins may have their own group references that need review.
 
 A complete database restore can overwrite groups and memberships; this plugin
-does not protect against replacing the target database. Disabling the flag or
-removing the component restores native Craft behavior, so inspect the incoming
-diff before doing so.
+does not protect against replacing the target database. Disabling or
+uninstalling the plugin, or removing the component, restores native Craft
+behavior, so inspect the incoming diff before doing so.
 
 ## Test a deployment on staging
 
@@ -307,13 +316,16 @@ your project's complete deployment and browser workflow has passed these checks.
 After the required version has been published in intention's Composer registry:
 
 ```sh
-composer require intention/craft-environment-user-groups:0.3.2
+composer require intention/craft-environment-user-groups:0.3.3
 ```
 
 Use the `ddev` prefix when running Composer inside DDEV. Commit the updated
 project `composer.json` and `composer.lock`, then deploy through the existing
-workflow. With an existing installation, keep the `app.php` component and flag;
-these releases do not require reinstalling the plugin or a new schema migration.
+workflow. When upgrading from the ENV-based setup, replace the old `app.php`
+factory with the example above and remove `PRESERVE_ENVIRONMENT_USER_GROUPS`
+from environment configuration. Leaving the old conditional factory in place
+would still make activation depend on that variable. No reinstall or new schema
+migration is required.
 
 When releasing this standalone plugin repository, commit the intended changes
 and version first, then create the release tag **on that commit**. A tag pointing
@@ -321,15 +333,15 @@ to older code can publish an old implementation under a new package version.
 
 ## Troubleshooting
 
-| Symptom | Check |
-| --- | --- |
-| Plugin URL returns 404 | Confirm the installed package contains the CP routes and that the published tag points to the intended source commit. |
-| Preview reports preservation is not configured | Check `config/app.php`, the component class and the flag in the CLI environment. |
-| Native Settings says changes are not permitted | Use the plugin's User Groups screen; keep `allowAdminChanges=false`. |
-| A client cannot see the menu or gets 403 | Check CP access, plugin access and `environmentUserGroups:manage`. |
-| A manager cannot see a particular group | Its current permissions may exceed the manager's rights. The list is not filtered by creator. |
-| A new group's assignment right is missing | Check View users / Edit users and whether it was created through the plugin after installing 0.3.2. Older groups need a one-time manual grant. |
-| A deployed group unexpectedly appears on a target | Verify preservation was active before apply in that process; also check whether this was a fresh Craft installation or a database restore. |
+| Symptom                                           | Check                                                                                                                                                  |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Plugin URL returns 404                            | Confirm the installed package contains the CP routes and that the published tag points to the intended source commit.                                  |
+| Preview reports preservation is not configured    | Check `config/app.php`, the component class and the enabled plugin registration.                                                                       |
+| Native Settings says changes are not permitted    | Use the plugin's User Groups screen; keep `allowAdminChanges=false`.                                                                                   |
+| A client cannot see the menu or gets 403          | Check CP access, plugin access and `environmentUserGroups:manage`.                                                                                     |
+| A manager cannot see a particular group           | Its current permissions may exceed the manager's rights. The list is not filtered by creator.                                                          |
+| A new group's assignment right is missing         | Check View users / Edit users and whether it was created through the plugin after installing 0.3.3. Older groups need a one-time manual grant.         |
+| A deployed group unexpectedly appears on a target | Verify the bootstrap component and incoming enabled plugin registration; also check whether this was a fresh Craft installation or a database restore. |
 
 ## Development and automated checks
 
