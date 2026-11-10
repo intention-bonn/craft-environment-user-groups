@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0
+
+- First stable release of environment-specific native user group management.
+- Includes the functionality from 0.3.3 without additional runtime changes.
+
 ## 0.3.3
 
 - Remove the ENV activation switch. Preservation now follows the plugin's

@@ -45,13 +45,13 @@ tokens to the project or this plugin repository.
 ### 2. Install the package
 
 ```sh
-composer require intention/craft-environment-user-groups:0.3.3
+composer require intention/craft-environment-user-groups:1.0.0
 ```
 
 With DDEV:
 
 ```sh
-ddev composer require intention/craft-environment-user-groups:0.3.3
+ddev composer require intention/craft-environment-user-groups:1.0.0
 ```
 
 This installs the package and its autoloader. It does not replace the following
@@ -316,7 +316,7 @@ your project's complete deployment and browser workflow has passed these checks.
 After the required version has been published in intention's Composer registry:
 
 ```sh
-composer require intention/craft-environment-user-groups:0.3.3
+composer require intention/craft-environment-user-groups:1.0.0
 ```
 
 Use the `ddev` prefix when running Composer inside DDEV. Commit the updated
