@@ -4,6 +4,24 @@
   "version": "1.0.0",
   "type": "craft-plugin",
   "license": "proprietary",
+  "keywords": [
+    "craft",
+    "craftcms",
+    "user-groups",
+    "permissions",
+    "environments",
+    "project-config"
+  ],
+  "authors": [
+    {
+      "name": "intention Werbeagentur GmbH"
+    }
+  ],
+  "support": {
+    "email": "dev@intention.de",
+    "source": "https://github.com/intention-bonn/craft-environment-user-groups",
+    "docs": "https://github.com/intention-bonn/craft-environment-user-groups/blob/main/README.md"
+  },
   "require": {
     "php": "^8.2",
     "craftcms/cms": "~5.11.4"
@@ -17,7 +35,7 @@
     "handle": "environment-user-groups",
     "name": "Environment User Groups",
     "class": "intention\\environmentusergroups\\Plugin",
-    "developer": "intention"
+    "developer": "intention Werbeagentur GmbH"
   },
   "scripts": {
     "test": "php tests/run.php"
