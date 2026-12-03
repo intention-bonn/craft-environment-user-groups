@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 - 2026-12-03
+
+- Add the Craft license and company metadata.
+- Simplify installation documentation and move detailed guidance to a separate guide.
+- Add public GitHub source and documentation links and a support email.
+- Add the plugin icon representing environment-specific user groups.
+
 ## 1.0.0
 
 - First stable release of environment-specific native user group management.
