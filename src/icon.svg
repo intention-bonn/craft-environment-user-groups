@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="User groups in separate environments"><rect width="256" height="256" rx="56" fill="#172B3A"/><rect x="26" y="60" width="94" height="140" rx="17" fill="#294657"/><rect x="136" y="60" width="94" height="140" rx="17" fill="#294657"/>
+<rect x="42" y="78" width="32" height="7" rx="3.5" fill="#70E0BA"/><rect x="152" y="78" width="32" height="7" rx="3.5" fill="#B5A2F5"/><g transform="translate(73 134) scale(0.86)" fill="#F6F5EE">
+ <circle cx="0" cy="-15" r="11"/><circle cx="-26" cy="-8" r="8"/><circle cx="26" cy="-8" r="8"/>
+ <path d="M-18 17a18 18 0 0 1 36 0v10h-36z"/>
+ <path d="M-41 22v-5a15 15 0 0 1 21-14 26 26 0 0 0-5 19zM41 22H25a26 26 0 0 0-5-19 15 15 0 0 1 21 14z"/>
+ </g><g transform="translate(183 134) scale(0.86)" fill="#F6F5EE">
+ <circle cx="0" cy="-15" r="11"/><circle cx="-26" cy="-8" r="8"/><circle cx="26" cy="-8" r="8"/>
+ <path d="M-18 17a18 18 0 0 1 36 0v10h-36z"/>
+ <path d="M-41 22v-5a15 15 0 0 1 21-14 26 26 0 0 0-5 19zM41 22H25a26 26 0 0 0-5-19 15 15 0 0 1 21 14z"/>
+ </g><circle cx="73" cy="184" r="5" fill="#70E0BA"/><circle cx="183" cy="184" r="5" fill="#B5A2F5"/></svg>
