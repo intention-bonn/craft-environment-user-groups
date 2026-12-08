@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2 - 2026-12-08
+
+- Replace the plugin icon with the final intention design.
+
 ## 1.0.1 - 2026-12-03
 
 - Add the Craft license and company metadata.
