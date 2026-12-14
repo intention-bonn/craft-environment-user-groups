@@ -1,7 +1,7 @@
 {
   "name": "intention/craft-environment-user-groups",
   "description": "Preserve and manage native Craft user groups independently on each environment.",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "craft-plugin",
   "license": "proprietary",
   "keywords": [
@@ -24,7 +24,7 @@
   },
   "require": {
     "php": "^8.2",
-    "craftcms/cms": "~5.11.4"
+    "craftcms/cms": "^5.8.23"
   },
   "autoload": {
     "psr-4": {

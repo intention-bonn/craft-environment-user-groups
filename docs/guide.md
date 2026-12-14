@@ -197,6 +197,25 @@ to older code can publish an old implementation under a new package version.
 
 ## Development and automated checks
 
+### Craft compatibility
+
+Starting with plugin 1.0.3, the supported Composer constraint is `^5.8.23`
+(Craft Pro 5.8.23 or later within 5.x). Earlier plugin releases retain their
+original version constraints.
+
+The 34-test isolated suite passed against the installed Craft code and
+dependencies for versions 5.8.23, 5.10.14, 5.11.5.1 and 5.12.6, using PHP 8.4.4.
+This verifies the config overlay, plugin lifecycle, scoped writes, permission
+policies, creator assignment and rendered form checks. It does not replace a
+full browser and staging deployment test on the consuming project.
+
+Craft 5.5.8 fails the creator-assignment tests because it does not provide
+`UserPermissions::reset()`. Versions below 5.8.23 and Craft 6 are not declared
+compatible. The minimum reflects the oldest passing test environment, rather
+than a claim that every earlier Craft release is incompatible.
+
+### Running the suite
+
 For local plugin development, a Composer `path` repository can point to this
 checkout. This is optional; consuming projects install the published
 package through Composer. Do not commit a developer-specific absolute

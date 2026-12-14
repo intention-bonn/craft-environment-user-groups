@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3 - 2026-12-14
+
+- Expand Craft CMS compatibility from 5.11.x to Craft 5.8.23 and later within 5.x.
+- Verify the existing 34-test suite against Craft 5.8.23, 5.10.14, 5.11.5.1 and 5.12.6.
+- Update the documented Craft version requirement; no runtime behavior changes.
+
 ## 1.0.2 - 2026-12-08
 
 - Replace the plugin icon with the final intention design.

@@ -9,7 +9,7 @@ when `allowAdminChanges=false`.
 
 ## Requirements
 
-- Craft CMS **Pro 5.11.4–5.11.x** (`~5.11.4`).
+- Craft CMS **Pro 5.8.23 or later within Craft 5.x** (`^5.8.23`).
 - PHP **8.2 or later within PHP 8.x** (`^8.2`).
 
 ## Installation
